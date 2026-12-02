@@ -29,7 +29,14 @@ declare global {
   }
 }
 
-registerSW({ immediate: true });
+registerSW({
+  immediate: true,
+  onRegisteredSW(_swUrl, registration) {
+    if (registration) {
+      registration.update().catch(() => {});
+    }
+  },
+});
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 const isStandaloneMode =

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
+import nodemailer from 'nodemailer';
 
 dotenv.config();
 
@@ -217,41 +218,95 @@ function buildDeviceEmailHtml(payload: {
   denyUrl: string;
 }): string {
   const isBlockedAlert = payload.kind === 'blocked-alert';
-  return `
-  <div style="font-family:Arial,Helvetica,sans-serif;background:#0f172a;padding:24px;color:#f8fafc;">
-    <div style="max-width:560px;margin:0 auto;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;">
-      <h2 style="margin:0 0 8px;color:${isBlockedAlert ? '#f87171' : '#38bdf8'};font-size:20px;">
-        ${isBlockedAlert ? 'Security Alert: Unauthorized Device Blocked' : 'Digital Khata - New Device Login Approval'}
-      </h2>
-      <p style="margin:0 0 18px;color:#cbd5e1;font-size:14px;line-height:1.5;">
-        Assalam-o-Alaikum ${escapeHtml(payload.ownerName || 'Owner')},<br/>
-        ${isBlockedAlert
-          ? 'Aapke Digital Khata account par ek naye device ka login attempt block kar diya gaya hai.'
-          : 'Aapke Digital Khata account par ek naye mobile / device se login request aayi hai. Jab tak aap ALLOW nahi kareinge, login nahi hoga.'}
-      </p>
-      <table style="width:100%;border-collapse:collapse;background:#0f172a;border-radius:12px;margin-bottom:20px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#94a3b8;border-bottom:1px solid #1e293b;">New Device Name</td><td style="padding:10px 14px;color:#ffffff;font-weight:bold;border-bottom:1px solid #1e293b;">${escapeHtml(payload.deviceName)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#94a3b8;border-bottom:1px solid #1e293b;">Login Date &amp; Time</td><td style="padding:10px 14px;color:#ffffff;font-weight:bold;border-bottom:1px solid #1e293b;">${escapeHtml(payload.loginDateTime)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#94a3b8;border-bottom:1px solid #1e293b;">Location / Address</td><td style="padding:10px 14px;color:#ffffff;font-weight:bold;border-bottom:1px solid #1e293b;">${escapeHtml(payload.location)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#94a3b8;border-bottom:1px solid #1e293b;">IP Address</td><td style="padding:10px 14px;color:#ffffff;font-weight:bold;border-bottom:1px solid #1e293b;">${escapeHtml(payload.ip)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#94a3b8;">Browser / App Version</td><td style="padding:10px 14px;color:#ffffff;font-weight:bold;">${escapeHtml(payload.browserVersion)}</td></tr>
-      </table>
-      ${isBlockedAlert ? `
-        <div style="padding:14px;border-radius:12px;background:#7f1d1d;color:#fecaca;font-weight:bold;font-size:13px;text-align:center;">
-          Status: BLOCKED - Owner ne Is Device ko Allow Nahi Kiya
-        </div>
-      ` : `
-        <div style="text-align:center;">
-          <a href="${escapeHtml(payload.allowUrl)}" style="display:block;margin:0 0 12px;padding:15px 18px;border-radius:12px;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">
-            ALLOW - Yes, Ye Mera Device Hai
-          </a>
-          <a href="${escapeHtml(payload.denyUrl)}" style="display:block;padding:15px 18px;border-radius:12px;background:#dc2626;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">
-            NOT ALLOW - No, Ye Mera Device Nahi Hai
-          </a>
-        </div>
-      `}
-    </div>
-  </div>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${isBlockedAlert ? 'Security Alert: Unauthorized Device Blocked' : 'Digital Khata - New Device Login Approval'}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:540px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="background-color:${isBlockedAlert ? '#991b1b' : '#0f172a'};padding:20px 24px;">
+              <h1 style="margin:0;font-size:19px;line-height:1.35;font-weight:700;color:#ffffff;">
+                ${isBlockedAlert ? 'Security Alert: Unauthorized Device Blocked' : 'Digital Khata - New Device Login Approval'}
+              </h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 24px;">
+              <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#334155;">
+                Assalam-o-Alaikum <strong>${escapeHtml(payload.ownerName || 'Owner')}</strong>,
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:20px;font-size:13px;">
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;width:44%;">Device:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${escapeHtml(payload.deviceName)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">Date &amp; Time:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${escapeHtml(payload.loginDateTime)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">Location:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${escapeHtml(payload.location)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">IP Address:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${escapeHtml(payload.ip)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;">Browser / App Version:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;">${escapeHtml(payload.browserVersion)}</td>
+                </tr>
+              </table>
+
+              ${isBlockedAlert ? `
+                <div style="padding:14px 16px;border-radius:10px;background-color:#fee2e2;border:1px solid #fca5a5;color:#991b1b;font-weight:700;font-size:13px;text-align:center;">
+                  Status: BLOCKED - Owner ne Is Device ko Allow Nahi Kiya
+                </div>
+              ` : `
+                <p style="margin:0 0 16px;font-size:16px;font-weight:700;color:#0f172a;text-align:center;">
+                  Kya ye device aapka hai?
+                </p>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
+                  <tr>
+                    <td align="center" bgcolor="#16a34a" style="border-radius:10px;">
+                      <a href="${escapeHtml(payload.allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
+                        ALLOW - Yes, Ye Mera Device Hai
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:16px;">
+                  <tr>
+                    <td align="center" bgcolor="#dc2626" style="border-radius:10px;">
+                      <a href="${escapeHtml(payload.denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
+                        NOT ALLOW - Ye Mera Device Nahi Hai
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin:0;font-size:12px;color:#64748b;text-align:center;line-height:1.4;">
+                  Note: Security buttons can only be used once and expire automatically after use.
+                </p>
+              `}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 async function startServer() {
@@ -334,7 +389,7 @@ async function startServer() {
     const subject =
       kind === 'blocked-alert'
         ? `ALERT: Blocked Device Login Attempt (${deviceName})`
-        : `New Device Login Approval Needed (${deviceName})`;
+        : 'Digital Khata - New Device Login Approval';
 
     const resendKey = String(process.env.RESEND_API_KEY || '').trim();
     if (resendKey) {
@@ -354,11 +409,43 @@ async function startServer() {
           })
         });
         if (r.ok) {
-          res.json({ ok: true, provider: 'resend' });
+          res.json({ ok: true, provider: 'resend', subject });
           return;
         }
       } catch {
-        // Fall through to report fallback needed
+        // Fall through to SMTP or client fallback
+      }
+    }
+
+    const gmailUser = String(process.env.GMAIL_USER || '').trim();
+    const gmailPass = String(process.env.GMAIL_APP_PASSWORD || '').trim();
+    const smtpHost = String(process.env.SMTP_HOST || (gmailUser && gmailPass ? 'smtp.gmail.com' : '')).trim();
+    const smtpUser = String(process.env.SMTP_USER || gmailUser || '').trim();
+    const smtpPass = String(process.env.SMTP_PASS || gmailPass || '').trim();
+    const smtpPort = Number(process.env.SMTP_PORT || 587);
+
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: {
+            user: smtpUser,
+            pass: smtpPass
+          }
+        });
+        const fromAddr = String(process.env.SMTP_FROM || `Digital Khata Security <${smtpUser}>`);
+        await transporter.sendMail({
+          from: fromAddr,
+          to: toEmail,
+          subject,
+          html
+        });
+        res.json({ ok: true, provider: 'smtp', subject });
+        return;
+      } catch {
+        // Fall through to client fallback
       }
     }
 

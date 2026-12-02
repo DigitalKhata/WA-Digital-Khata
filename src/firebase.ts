@@ -324,6 +324,7 @@ function buildAdminSnapshotObject(appState: Record<string, unknown>): Record<str
     rentPayments: Array.isArray(appState.rentPayments) ? appState.rentPayments : [],
     committees: Array.isArray(appState.committees) ? appState.committees : [],
     archivedReports: Array.isArray(appState.archivedReports) ? appState.archivedReports : [],
+    monthlyStockReport: appState.monthlyStockReport && typeof appState.monthlyStockReport === 'object' ? appState.monthlyStockReport : {},
     lastActiveMonth: typeof appState.lastActiveMonth === 'string' ? appState.lastActiveMonth : '',
     kyc: appState.kyc && typeof appState.kyc === 'object' ? appState.kyc : {}
   };
@@ -1099,6 +1100,7 @@ export const dkCloud = {
       rentPayments: appState.rentPayments || [],
       committees: appState.committees || [],
       archivedReports: appState.archivedReports || [],
+      monthlyStockReport: appState.monthlyStockReport && typeof appState.monthlyStockReport === 'object' ? appState.monthlyStockReport : {},
       lastActiveMonth: appState.lastActiveMonth || ''
     };
 
@@ -1784,18 +1786,37 @@ export const dkCloud = {
   async resolveDeviceApprovalLink(
     reqId: string,
     decision: 'allowed' | 'denied',
-    rawToken: string
-  ): Promise<{ alreadyResolved: boolean; decision: 'allowed' | 'denied' | 'pending'; data: Record<string, unknown> | null }> {
+    rawToken: string,
+    expectedUid = ''
+  ): Promise<{
+    alreadyUsed: boolean;
+    expired: boolean;
+    decision: 'allowed' | 'denied' | 'pending';
+    data: Record<string, unknown> | null;
+  }> {
     const ref = doc(db, 'deviceApprovalLinks', reqId);
     const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
     if (!snap.exists()) {
-      throw new Error('Approval request not found.');
+      throw new Error('Approval request not found or expired.');
     }
     const current = snap.data();
+    if (expectedUid && String(current.uid || '') !== String(expectedUid).trim()) {
+      throw new Error('Invalid security approval link.');
+    }
     if (current.decision === 'allowed' || current.decision === 'denied') {
       return {
-        alreadyResolved: true,
+        alreadyUsed: true,
+        expired: true,
         decision: current.decision,
+        data: current
+      };
+    }
+    const createdAt = Number(current.createdAt || 0);
+    if (createdAt > 0 && Date.now() - createdAt > 24 * 60 * 60 * 1000) {
+      return {
+        alreadyUsed: false,
+        expired: true,
+        decision: 'pending',
         data: current
       };
     }
@@ -1803,17 +1824,18 @@ export const dkCloud = {
     if (cleanToken.length < 16) {
       throw new Error('Invalid security approval token.');
     }
+    const decidedAt = Date.now();
     try {
       await updateDoc(ref, {
         decision,
-        decidedAt: Date.now(),
+        decidedAt,
         approvalToken: cleanToken
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `deviceApprovalLinks/${reqId}`);
     }
-    const updated = { ...current, decision, decidedAt: Date.now() };
-    return { alreadyResolved: false, decision, data: updated };
+    const updated = { ...current, decision, decidedAt };
+    return { alreadyUsed: false, expired: false, decision, data: updated };
   },
 
   async finalizeApprovedDeviceLogin(
@@ -2324,6 +2346,7 @@ export const dkCloud = {
       rentPayments: normalized.rentPayments || [],
       committees: normalized.committees || [],
       archivedReports: normalized.archivedReports || [],
+      monthlyStockReport: normalized.monthlyStockReport && typeof normalized.monthlyStockReport === 'object' ? normalized.monthlyStockReport : {},
       lastActiveMonth: normalized.lastActiveMonth || ''
     };
     const rawKyc = (normalized.kyc && typeof normalized.kyc === 'object' ? normalized.kyc : {}) as Record<string, unknown>;
@@ -2430,7 +2453,7 @@ export const dkCloud = {
     const shards: Array<{ id: 'core' | 'ledger' | 'operations'; payloadJson: string }> = [
       { id: 'core', payloadJson: safeStringifyBounded({ settings: emptyData.settings, customers: [], orders: [], customerPayments: [] }) },
       { id: 'ledger', payloadJson: safeStringifyBounded({ transactions: [], suppliers: [], supplierEntries: [], partyPayments: [] }) },
-      { id: 'operations', payloadJson: safeStringifyBounded({ stock: [], staff: [], staffLogs: [], salaryHistory: [], messEntries: [], rentRecords: [], rentPayments: [], committees: [], archivedReports: [], lastActiveMonth: '' }) }
+      { id: 'operations', payloadJson: safeStringifyBounded({ stock: [], staff: [], staffLogs: [], salaryHistory: [], messEntries: [], rentRecords: [], rentPayments: [], committees: [], archivedReports: [], monthlyStockReport: {}, lastActiveMonth: '' }) }
     ];
     for (const shard of shards) {
       await setDoc(doc(db, 'users', uid, 'vault', shard.id), {
@@ -2571,6 +2594,7 @@ export const dkCloud = {
       rentPayments: normalized.rentPayments || [],
       committees: normalized.committees || [],
       archivedReports: normalized.archivedReports || [],
+      monthlyStockReport: normalized.monthlyStockReport && typeof normalized.monthlyStockReport === 'object' ? normalized.monthlyStockReport : {},
       lastActiveMonth: normalized.lastActiveMonth || ''
     };
     const rawKyc = (normalized.kyc && typeof normalized.kyc === 'object' ? normalized.kyc : {}) as Record<string, unknown>;

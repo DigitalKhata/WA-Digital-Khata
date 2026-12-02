@@ -26,6 +26,17 @@
         document.documentElement.lang = lang;
         document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
       } catch (e) {}
+      try {
+        var sp = new URLSearchParams(window.location.search || '');
+        var act = String(sp.get('deviceAction') || '').trim().toLowerCase();
+        var uid = String(sp.get('uid') || '').trim();
+        var reqId = String(sp.get('reqId') || '').trim();
+        var token = String(sp.get('token') || '').trim();
+        if ((act === 'allow' || act === 'deny') && reqId && token) {
+          window.__DK_INITIAL_DEVICE_ACTION__ = { action: act, uid: uid, reqId: reqId, token: token };
+          window.history.replaceState({}, '', window.location.pathname || '/');
+        }
+      } catch (e) {}
     })();
   </script>
   <script type="module" src="/src/main.tsx"></script>
@@ -649,7 +660,7 @@
         padding: 0 !important;
         overflow: visible !important;
       }
-      #app, #modal-root, #toast-root { display: none !important; }
+      #app, #modal-root, #toast-root, #app-bg-layer { display: none !important; }
       #print-root {
         display: block !important;
         width: 100% !important;
@@ -1058,6 +1069,7 @@
         rentPayments: [],
         committees: [],
         archivedReports: [],
+        monthlyStockReport: {},
         lastActiveMonth: '',
         blocked: false,
         kyc: {
@@ -1194,6 +1206,7 @@
           }
         },
         notificationHistory: Array.isArray(parsed.notificationHistory) ? parsed.notificationHistory.slice(0, 100) : [],
+        monthlyStockReport: (parsed.monthlyStockReport && typeof parsed.monthlyStockReport === 'object') ? parsed.monthlyStockReport : {},
         rememberMe: { ...def.rememberMe, ...(parsed.rememberMe || {}) },
         kyc: { ...def.kyc, ...(parsed.kyc || {}) }
       };
@@ -1366,6 +1379,7 @@
       graphRange: '6m',
       graphCustomMonth: currentMonthKey(),
       selectedGraphMonth: currentMonthKey(),
+      reportMonthKey: currentMonthKey(),
       pendingApproval: null,
       urlDeviceAction: null,
       loginHistory: [],
@@ -1452,11 +1466,30 @@
       const rootStyle = document.documentElement.style;
       const curTheme = state.settings?.theme || 'dark-blue';
 
+      const knownNonHomeViews = new Set([
+        'terms', 'work', 'customers', 'customer-detail', 'order-detail',
+        'stock', 'stock-detail', 'party', 'supplier-detail', 'staff', 'staff-detail',
+        'committee', 'mess', 'diesel', 'rent', 'expenses', 'report', 'payments',
+        'records', 'profile', 'kyc', 'settings', 'login-history', 'admin-inspect'
+      ]);
+      const isDashboardScreen = Boolean(
+        state.session &&
+        !isAdminSession() &&
+        isKycVerified() &&
+        !ui.pendingApproval &&
+        !ui.urlDeviceAction &&
+        !((ui.appLocked || ui.pinLocked) && (state.biometric?.enabled || (state.pinSecurity?.enabled && state.pinSecurity?.hash))) &&
+        (!ui.view || ui.view === 'home' || !knownNonHomeViews.has(ui.view))
+      );
+      const useDashboardDarkGrey = isDashboardScreen && bgCfg.mode !== 'gallery' && !(bgCfg.mode === 'color' && (curTheme === 'light' || curTheme === 'purple'));
+
       let activeSrc = '';
-      if (bgCfg.mode === 'gallery' && state.session && bgCfg.imageUrl) {
-        activeSrc = bgCfg.imageUrl;
-      } else if (bgCfg.mode !== 'color') {
-        activeSrc = DEFAULT_WORKSHOP_BG_PATH;
+      if (!useDashboardDarkGrey) {
+        if (bgCfg.mode === 'gallery' && state.session && bgCfg.imageUrl) {
+          activeSrc = bgCfg.imageUrl;
+        } else if (bgCfg.mode !== 'color') {
+          activeSrc = DEFAULT_WORKSHOP_BG_PATH;
+        }
       }
 
       const hasPhoto = Boolean(activeSrc);
@@ -1465,6 +1498,17 @@
 
       if (bgLayer) {
         bgLayer.classList.toggle('bg-photo-active', hasPhoto);
+        if (useDashboardDarkGrey) {
+          bgLayer.style.backgroundColor = '#22252B';
+          bgLayer.style.backgroundImage = 'none';
+        } else {
+          bgLayer.style.backgroundColor = '';
+          bgLayer.style.backgroundImage = '';
+        }
+      }
+      document.documentElement.style.backgroundColor = useDashboardDarkGrey ? '#22252B' : '';
+      if (document.body) {
+        document.body.style.backgroundColor = useDashboardDarkGrey ? '#22252B' : '';
       }
 
       if (photoEl) {
@@ -1487,7 +1531,7 @@
             'purple': 'rgba(38, 20, 76, 0.76)',
             'black': 'rgba(18, 19, 24, 0.80)'
           };
-          rootStyle.setProperty('--pill-bg', pillThemeMap[curTheme] || 'rgba(15, 31, 68, 0.68)');
+          rootStyle.setProperty('--pill-bg', useDashboardDarkGrey ? 'rgba(34, 37, 43, 0.88)' : (pillThemeMap[curTheme] || 'rgba(15, 31, 68, 0.68)'));
           rootStyle.setProperty('--pill-overlay', '0.18');
         }
       }
@@ -3731,6 +3775,102 @@
       };
     }
 
+    function buildDeviceApprovalEmailHtmlClient(payload, allowUrl, denyUrl) {
+      const isAlert = payload.kind === 'blocked-alert';
+      const title = isAlert
+        ? 'Security Alert: Unauthorized Device Blocked'
+        : 'Digital Khata - New Device Login Approval';
+      const devName = esc(payload.deviceName || 'Unknown Device');
+      const dt = esc(payload.loginDateTime || '');
+      const loc = esc(payload.location || 'Unknown Location');
+      const ip = esc(payload.ip || 'Unknown');
+      const br = esc(payload.browserVersion || 'Digital Khata App v1.0');
+      const owner = esc(payload.ownerName || 'Owner');
+      const oTag = '<';
+      return `<!DOCTYPE html>
+${oTag}html lang="en">
+${oTag}head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title}</title>
+${oTag}/head>
+${oTag}body style="margin:0;padding:0;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:540px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="background-color:${isAlert ? '#991b1b' : '#0f172a'};padding:20px 24px;">
+              <h1 style="margin:0;font-size:19px;line-height:1.35;font-weight:700;color:#ffffff;">${title}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 24px;">
+              <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#334155;">
+                Assalam-o-Alaikum <strong>${owner}</strong>,
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:20px;font-size:13px;">
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;width:44%;">Device:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${devName}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">Date &amp; Time:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${dt}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">Location:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${loc}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;border-bottom:1px solid #e2e8f0;">IP Address:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;border-bottom:1px solid #e2e8f0;">${ip}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;">Browser / App Version:</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-weight:700;">${br}</td>
+                </tr>
+              </table>
+              ${isAlert ? `
+                <div style="padding:14px 16px;border-radius:10px;background-color:#fee2e2;border:1px solid #fca5a5;color:#991b1b;font-weight:700;font-size:13px;text-align:center;">
+                  Status: BLOCKED - Owner ne Is Device ko Allow Nahi Kiya
+                </div>
+              ` : `
+                <p style="margin:0 0 16px;font-size:16px;font-weight:700;color:#0f172a;text-align:center;">
+                  Kya ye device aapka hai?
+                </p>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
+                  <tr>
+                    <td align="center" bgcolor="#16a34a" style="border-radius:10px;">
+                      <a href="${esc(allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
+                        ALLOW - Yes, Ye Mera Device Hai
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:16px;">
+                  <tr>
+                    <td align="center" bgcolor="#dc2626" style="border-radius:10px;">
+                      <a href="${esc(denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
+                        NOT ALLOW - Ye Mera Device Nahi Hai
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0;font-size:12px;color:#64748b;text-align:center;line-height:1.4;">
+                  Note: Security buttons can only be used once and expire automatically after use.
+                </p>
+              `}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+${oTag}/body>
+${oTag}/html>`;
+    }
+
     async function sendDeviceApprovalEmail(payload) {
       const toEmail = String(payload?.toEmail || '').trim().toLowerCase();
       if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
@@ -3765,13 +3905,19 @@
         if (res.ok) serverResult = await res.json();
       } catch (e) {}
 
-      if (serverResult && serverResult.provider === 'resend') {
-        return { ok: true, provider: 'resend', allowUrl, denyUrl };
+      if (serverResult && (serverResult.provider === 'resend' || serverResult.provider === 'smtp')) {
+        return { ok: true, provider: serverResult.provider };
       }
 
-      // Client EmailJS fallback (works even without RESEND_API_KEY)
+      // EmailJS fallback (strictly NO raw URLs in plain-text fields; embed links only in HTML button hrefs)
       const isAlert = payload.kind === 'blocked-alert';
-      const detailSummary = isAlert
+      const subject = isAlert
+        ? `ALERT: Blocked Device Login Attempt (${payload.deviceName || 'Unknown Device'})`
+        : 'Digital Khata - New Device Login Approval';
+      const htmlBody = (serverResult && typeof serverResult.html === 'string' && serverResult.html)
+        ? serverResult.html
+        : buildDeviceApprovalEmailHtmlClient(payload, allowUrl, denyUrl);
+      const cleanSummary = isAlert
         ? [
             'ALERT: Unauthorized Device Blocked (Owner ne Allow Nahi Kiya)',
             `Device: ${payload.deviceName || 'Unknown Device'}`,
@@ -3780,7 +3926,7 @@
             `IP Address: ${payload.ip || ''}`,
             `Browser / App Version: ${payload.browserVersion || ''}`,
             'Status: BLOCKED'
-          ].join(' | ')
+          ].join('\n')
         : [
             'Digital Khata - New Device Login Approval',
             `Device: ${payload.deviceName || 'Unknown Device'}`,
@@ -3788,8 +3934,7 @@
             `Location: ${payload.location || ''}`,
             `IP Address: ${payload.ip || ''}`,
             `Browser / App Version: ${payload.browserVersion || ''}`,
-            `[ALLOW - Yes, Ye Mera Device Hai]: ${allowUrl}`,
-            `[NOT ALLOW - No, Ye Mera Device Nahi Hai]: ${denyUrl}`
+            'Kya ye device aapka hai?'
           ].join('\n');
 
       try {
@@ -3802,25 +3947,31 @@
             user_id: EMAILJS_PUBLIC_KEY,
             template_params: {
               to_email: toEmail,
+              subject,
               owner_name: payload.ownerName || 'Owner',
               device_name: payload.deviceName || 'Unknown Device',
               login_time: payload.loginDateTime || '',
               location: payload.location || '',
               ip_address: payload.ip || '',
               browser_version: payload.browserVersion || '',
+              question: 'Kya ye device aapka hai?',
+              allow_label: 'ALLOW - Yes, Ye Mera Device Hai',
+              deny_label: 'NOT ALLOW - Ye Mera Device Nahi Hai',
               allow_url: allowUrl,
               deny_url: denyUrl,
-              passcode: detailSummary,
-              message: detailSummary
+              html: htmlBody,
+              html_body: htmlBody,
+              passcode: cleanSummary,
+              message: cleanSummary
             }
           })
         });
         if (resp.ok) {
-          return { ok: true, provider: 'emailjs', allowUrl, denyUrl };
+          return { ok: true, provider: 'emailjs' };
         }
       } catch (e) {}
 
-      return { ok: false, reason: 'EMAIL_SEND_FAILED', allowUrl, denyUrl };
+      return { ok: false, reason: 'EMAIL_SEND_FAILED' };
     }
 
     function stopSecurityWatchers() {
@@ -4417,6 +4568,7 @@
           rentPayments: state.rentPayments,
           committees: state.committees,
           archivedReports: state.archivedReports,
+          monthlyStockReport: state.monthlyStockReport || {},
           lastActiveMonth: state.lastActiveMonth,
           kyc: state.kyc
         }
@@ -4487,6 +4639,7 @@
       if (Array.isArray(d.rentPayments)) state.rentPayments = d.rentPayments;
       if (Array.isArray(d.committees)) state.committees = d.committees;
       if (Array.isArray(d.archivedReports)) state.archivedReports = d.archivedReports;
+      if (d.monthlyStockReport && typeof d.monthlyStockReport === 'object') state.monthlyStockReport = d.monthlyStockReport;
       if (d.lastActiveMonth) state.lastActiveMonth = d.lastActiveMonth;
       if (d.kyc && typeof d.kyc === 'object') state.kyc = { ...def.kyc, ...d.kyc };
       migrateLegacyData();
@@ -7078,27 +7231,32 @@
     function renderDeviceActionLanding() {
       const st = ui.urlDeviceAction || {};
       const status = st.status || 'loading';
-      const isOk = status === 'allowed' || status === 'already-allowed';
-      const isDenied = status === 'denied' || status === 'already-denied';
+      const isOk = status === 'allowed';
+      const isDenied = status === 'denied';
+      const isExpired = status === 'expired';
       const isErr = status === 'error';
       const info = st.info || {};
       return `
         <div class="min-h-screen flex flex-col items-center justify-center px-5 py-8">
-          <div class="w-full max-w-[430px] glass-strong rounded-3xl p-6 space-y-5 shadow-2xl border ${isOk ? 'border-emerald-400/50' : (isDenied || isErr ? 'border-rose-400/50' : 'border-cyan-400/35')}">
+          <div class="w-full max-w-[430px] glass-strong rounded-3xl p-6 space-y-5 shadow-2xl border ${isOk ? 'border-emerald-400/50' : (isDenied || isErr ? 'border-rose-400/50' : (isExpired ? 'border-amber-400/50' : 'border-cyan-400/35'))}">
             <div class="flex flex-col items-center text-center">
               <img src="${esc(DEFAULT_LOGO_PATH)}" alt="Digital Khata Logo" class="w-16 h-16 rounded-full object-cover border-2 border-[#C9A227]" />
               ${status === 'loading' ? `
                 <div class="w-10 h-10 mt-4 rounded-full border-4 border-cyan-400/30 border-t-cyan-400 animate-spin"></div>
                 <h1 class="mt-3 text-lg font-extrabold text-white">${esc(L('Processing Owner Decision...', 'جاري تنفيذ قرار المالك...'))}</h1>
-                <p class="text-xs text-sec mt-1">${esc(st.message || L('Verifying secure approval link...', 'جاري التحقق من رابط الموافقة...'))}</p>
+                <p class="text-xs text-sec mt-1">${esc(st.message || L('Verifying secure approval...', 'جاري التحقق من الموافقة...'))}</p>
               ` : isOk ? `
                 <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-xs font-extrabold">✓ ${esc(L('Device Approved', 'تمت الموافقة على الجهاز'))}</div>
-                <h1 class="mt-3 text-lg font-extrabold text-emerald-300">${esc(st.message || 'Yes, Ye Device Allow Ho Gaya Hai ✓')}</h1>
-                <p class="text-xs text-sec mt-1">${esc(L('The new mobile device will automatically sign in now.', 'سيتم تسجيل دخول الجهاز الجديد تلقائياً الآن.'))}</p>
+                <h1 class="mt-3 text-lg font-extrabold text-emerald-300">${esc(st.message || 'Device Approved')}</h1>
+                <p class="text-xs text-sec mt-1">${esc(L('Yes, Ye Device Allow Ho Gaya Hai. The device is now approved and signed in.', 'تمت الموافقة على الجهاز وسيتم تسجيل الدخول تلقائياً الآن.'))}</p>
               ` : isDenied ? `
                 <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-300 text-xs font-extrabold">⛔ ${esc(L('Device Blocked', 'تم حظر الجهاز'))}</div>
-                <h1 class="mt-3 text-lg font-extrabold text-rose-300">${esc(st.message || 'Owner ne Is Device ko Allow Nahi Kiya')}</h1>
-                <p class="text-xs text-sec mt-1">${esc(L('Login on that device has been blocked and recorded in Login History.', 'تم حظر الدخول من ذلك الجهاز وتسجيله في سجل الدخول.'))}</p>
+                <h1 class="mt-3 text-lg font-extrabold text-rose-300">${esc(st.message || 'Device Blocked')}</h1>
+                <p class="text-xs text-sec mt-1">${esc(L('Owner ne Is Device ko Allow Nahi Kiya. Login attempt has been blocked.', 'تم حظر الدخول من ذلك الجهاز وتسجيله في سجل الدخول.'))}</p>
+              ` : isExpired ? `
+                <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-extrabold">⏳ ${esc(L('Link Expired', 'انتهت صلاحية الرابط'))}</div>
+                <h1 class="mt-3 text-lg font-extrabold text-amber-300">${esc(st.message || L('Approval Link Already Used / Expired', 'تم استخدام رابط الموافقة مسبقاً أو انتهت صلاحيته'))}</h1>
+                <p class="text-xs text-sec mt-1">${esc(L('For security, approval buttons only work once and expire after use.', 'لأسباب أمنية، تعمل أزرار الموافقة مرة واحدة فقط وتنتهي صلاحيتها بعد الاستخدام.'))}</p>
               ` : `
                 <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-extrabold">⚠ ${esc(L('Link Error', 'خطأ في الرابط'))}</div>
                 <h1 class="mt-3 text-lg font-extrabold text-amber-300">${esc(L('Could not process approval link', 'تعذر معالجة رابط الموافقة'))}</h1>
@@ -7286,6 +7444,10 @@
       const gr = getWorkshopGreeting();
       const logoSrc = (state.settings?.customLogo || '').trim() || DEFAULT_LOGO_PATH;
 
+      const bgCfgHome = normalizeAppBackground(state.settings?.appBackground);
+      const curThemeHome = state.settings?.theme || 'dark-blue';
+      const useDashDarkGreyHero = bgCfgHome.mode !== 'gallery' && !(bgCfgHome.mode === 'color' && (curThemeHome === 'light' || curThemeHome === 'purple'));
+
       return `
         <div class="space-y-5">
           ${ui.kycWelcomeBanner ? `
@@ -7313,7 +7475,7 @@
           ` : ''}
 
           <!-- 1) TRANSPARENT GLASS + ROYAL GOLD DASHBOARD HERO -->
-          <section class="rounded-3xl bg-white/10 backdrop-blur-xl border border-white/30 p-5 text-white shadow-2xl">
+          <section class="rounded-3xl ${useDashDarkGreyHero ? 'bg-[#22252B]' : 'bg-white/10 backdrop-blur-xl'} border border-white/30 p-5 text-white shadow-2xl">
             <div class="flex items-center justify-between gap-2.5">
               <div class="flex items-center gap-2.5 min-w-0">
                 <button type="button" data-action="refresh-dashboard" aria-label="${esc(L('Refresh Dashboard', 'تحديث لوحة التحكم'))}" title="${esc(L('Refresh Dashboard', 'تحديث لوحة التحكم'))}" class="w-10 h-10 rounded-full bg-[#071330] ring-2 ring-[#C9A227]/90 shadow-md overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform">
@@ -8680,121 +8842,624 @@
     }
 
     // ========================
-    // REPORT, PAYMENTS, RECORDS, BACKUP
+    // MONTHLY FINANCIAL REPORT (CLEAN WHITE UI + EXPENSE LEDGER + MONTHLY STOCK + EXACT PDF/PRINT)
     // ========================
-    function renderReport() {
-      const m = getMetrics();
-      const catTotals = {};
-      state.transactions.filter(t => t.type === 'expense').forEach(t => {
-        catTotals[t.category] = (catTotals[t.category] || 0) + Number(t.amount || 0);
+    const REPORT_MONTH_NAMES = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+
+    const MONTHLY_STOCK_CATALOG = [
+      {
+        id: 'alu_profile',
+        title: '1. ALUMINIUM PROFILE',
+        items: [
+          { key: 'alu_sliding_casement', name: 'Sliding / Casement Profile (kg)' },
+          { key: 'alu_door_window', name: 'Door / Window Profile (kg)' },
+          { key: 'alu_partition_pipe_angle', name: 'Partition / Pipe / Angle (kg)' },
+          { key: 'alu_patti_t_u', name: 'Patti / T-Section / U-Channel (kg)' }
+        ]
+      },
+      {
+        id: 'sheet_jali',
+        title: '2. SHEET / JALI',
+        items: [
+          { key: 'sheet_aluminium', name: 'Aluminium Sheet (Sheet)' },
+          { key: 'sheet_jali_mesh', name: 'Aluminium Jali / Mesh (Roll)' },
+          { key: 'sheet_acp_panel', name: 'ACP Sheet / Panel (Sheet)' }
+        ]
+      },
+      {
+        id: 'glass_sheesha',
+        title: '3. GLASS / SHEESHA',
+        items: [
+          { key: 'glass_plain', name: 'Plain Glass 5mm / 8mm (ft)' },
+          { key: 'glass_tinted_mirror', name: 'Tinted / Frosted / Mirror (ft)' }
+        ]
+      },
+      {
+        id: 'hardware',
+        title: '4. HANDLE / LOCK / HARDWARE',
+        items: [
+          { key: 'hw_handle_kabza', name: 'Handle / Kabza / Hinges (Pcs)' },
+          { key: 'hw_lock_latch', name: 'Lock / Latch / Tower Bolt (Pcs)' },
+          { key: 'hw_roller_wheel', name: 'Roller / Wheel / Bearing (Pcs)' },
+          { key: 'hw_door_closer', name: 'Door Closer / Stopper (Pcs)' }
+        ]
+      },
+      {
+        id: 'screw_fitting',
+        title: '5. SCREW / FITTING',
+        items: [
+          { key: 'fit_screw_rivet', name: 'Screw / Keel / Rivet (Pcs)' },
+          { key: 'fit_silicon_gasket', name: 'Silicon / Rubber / Gasket (Pcs)' },
+          { key: 'fit_tape_glue', name: 'Foam Tape / Glue / Thinner (Pcs)' }
+        ]
+      }
+    ];
+
+    function fmtReportRs(num) {
+      const n = Number(num) || 0;
+      const abs = Math.abs(Math.round(n));
+      return (n < 0 ? '-Rs. ' : 'Rs. ') + abs.toLocaleString('en-PK');
+    }
+
+    function formatReportMonthYear(monthKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : currentMonthKey();
+      const [yStr, mStr] = mk.split('-');
+      const idx = Math.max(0, Math.min(11, Number(mStr) - 1));
+      return `${REPORT_MONTH_NAMES[idx]} ${yStr}`;
+    }
+
+    function getReportAvailableYears(selectedMk) {
+      const yearSet = new Set();
+      const curY = Number(currentMonthKey().slice(0, 4)) || new Date().getFullYear();
+      for (let y = curY - 3; y <= curY + 2; y++) yearSet.add(String(y));
+      if (selectedMk && /^\d{4}/.test(selectedMk)) yearSet.add(selectedMk.slice(0, 4));
+      (state.transactions || []).forEach(t => {
+        const y = String(t.date || '').slice(0, 4);
+        if (/^\d{4}$/.test(y)) yearSet.add(y);
       });
-      const stockVal = state.stock.reduce((s, x) => s + (Number(x.qty || 0) * Number(x.cost || 0)), 0);
-      const curMKey = currentMonthKey();
+      Object.keys(state.monthlyStockReport || {}).forEach(mk => {
+        const y = String(mk || '').slice(0, 4);
+        if (/^\d{4}$/.test(y)) yearSet.add(y);
+      });
+      return Array.from(yearSet).sort((a, b) => Number(b) - Number(a));
+    }
+
+    function getMonthlyFinancialReportData(monthKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : currentMonthKey();
+      let totalIncome = 0;
+      let staffSalary = 0;
+      let shopRent = 0;
+      let committeeInstallments = 0;
+      let messExpense = 0;
+      let dieselExpense = 0;
+      let otherExpenses = 0;
+
+      (state.transactions || []).forEach(tx => {
+        if (!String(tx.date || '').startsWith(mk)) return;
+        const amt = Number(tx.amount || 0);
+        if (isNaN(amt) || amt <= 0) return;
+        if (tx.type === 'income') {
+          totalIncome += amt;
+          return;
+        }
+        if (tx.type !== 'expense') return;
+        const cat = String(tx.category || '').trim().toLowerCase();
+        if (cat === 'salary' || tx.staffLogId || tx.staffId) {
+          staffSalary += amt;
+        } else if (cat === 'rent' || tx.rentPaymentId || tx.rentId) {
+          shopRent += amt;
+        } else if (cat === 'committee' || tx.committeeId) {
+          committeeInstallments += amt;
+        } else if (cat === 'mess' || tx.messId) {
+          messExpense += amt;
+        } else if (cat === 'diesel') {
+          dieselExpense += amt;
+        } else {
+          otherExpenses += amt;
+        }
+      });
+
+      const totalExpense = staffSalary + shopRent + committeeInstallments + messExpense + dieselExpense + otherExpenses;
+      const netProfit = totalIncome - totalExpense;
+      return {
+        monthKey: mk,
+        monthYearLabel: formatReportMonthYear(mk),
+        totalIncome,
+        totalExpense,
+        netProfit,
+        breakdown: [
+          { id: 'salary', nav: 'staff', label: 'Staff Salary / Advances', amount: staffSalary },
+          { id: 'rent', nav: 'rent', label: 'Shop Rent', amount: shopRent },
+          { id: 'committee', nav: 'committee', label: 'Committee Installments', amount: committeeInstallments },
+          { id: 'mess', nav: 'mess', label: 'Mess (Khana & Pani)', amount: messExpense },
+          { id: 'diesel', nav: 'diesel', label: 'Diesel Expense', amount: dieselExpense },
+          { id: 'other', nav: 'expenses', label: 'Other Expenses', amount: otherExpenses }
+        ]
+      };
+    }
+
+    function getMonthlyStockEntry(monthKey, itemKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : currentMonthKey();
+      const map = state.monthlyStockReport && typeof state.monthlyStockReport === 'object' ? state.monthlyStockReport : {};
+      const mObj = map[mk] && typeof map[mk] === 'object' ? map[mk] : {};
+      const row = mObj[itemKey] && typeof mObj[itemKey] === 'object' ? mObj[itemKey] : {};
+      return {
+        inQty: Number(row.inQty || 0),
+        outQty: Number(row.outQty || 0),
+        paise: Number(row.paise || 0)
+      };
+    }
+
+    function getMonthlyStockTotals(monthKey) {
+      let totalIn = 0;
+      let totalOut = 0;
+      let totalPaise = 0;
+      MONTHLY_STOCK_CATALOG.forEach(cat => {
+        cat.items.forEach(item => {
+          const e = getMonthlyStockEntry(monthKey, item.key);
+          totalIn += Number(e.inQty || 0);
+          totalOut += Number(e.outQty || 0);
+          totalPaise += Number(e.paise || 0);
+        });
+      });
+      return { totalIn, totalOut, totalPaise };
+    }
+
+    function setMonthlyStockEntryValue(monthKey, itemKey, field, rawVal) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : currentMonthKey();
+      if (!state.monthlyStockReport || typeof state.monthlyStockReport !== 'object') {
+        state.monthlyStockReport = {};
+      }
+      if (!state.monthlyStockReport[mk] || typeof state.monthlyStockReport[mk] !== 'object') {
+        state.monthlyStockReport[mk] = {};
+      }
+      if (!state.monthlyStockReport[mk][itemKey] || typeof state.monthlyStockReport[mk][itemKey] !== 'object') {
+        state.monthlyStockReport[mk][itemKey] = { inQty: 0, outQty: 0, paise: 0 };
+      }
+      const num = Math.max(0, Number(rawVal) || 0);
+      if (field === 'in') state.monthlyStockReport[mk][itemKey].inQty = num;
+      else if (field === 'out') state.monthlyStockReport[mk][itemKey].outQty = num;
+      else if (field === 'paise') state.monthlyStockReport[mk][itemKey].paise = num;
+    }
+
+    function formatStockQtyDisplay(val) {
+      const n = Number(val || 0);
+      if (!n) return '0';
+      return Number.isInteger(n) ? n.toLocaleString('en-PK') : n.toLocaleString('en-PK', { maximumFractionDigits: 2 });
+    }
+
+    function updateMonthlyStockTotalsDom(monthKey) {
+      const tot = getMonthlyStockTotals(monthKey);
+      const inEl = document.getElementById('monthly-stock-total-in');
+      const outEl = document.getElementById('monthly-stock-total-out');
+      const pEl = document.getElementById('monthly-stock-total-paise');
+      if (inEl) inEl.textContent = formatStockQtyDisplay(tot.totalIn);
+      if (outEl) outEl.textContent = formatStockQtyDisplay(tot.totalOut);
+      if (pEl) pEl.textContent = fmtReportRs(tot.totalPaise);
+    }
+
+    let monthlyStockSaveTimer = null;
+    function scheduleMonthlyStockSave() {
+      if (monthlyStockSaveTimer) clearTimeout(monthlyStockSaveTimer);
+      monthlyStockSaveTimer = setTimeout(() => {
+        saveState();
+      }, 320);
+    }
+
+    function buildMonthlyFinancialReportPrintHtml(monthKey) {
+      const rep = getMonthlyFinancialReportData(monthKey);
+      const tot = getMonthlyStockTotals(rep.monthKey);
+      return `
+        <div style="font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;padding:18px 20px;max-width:780px;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
+          <div style="padding-bottom:10px;border-bottom:1px solid #e2e8f0;">
+            <h1 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">Monthly Financial Report</h1>
+          </div>
+          <div style="text-align:center;margin:14px 0 16px;">
+            <div style="font-size:17px;font-weight:700;color:#1e293b;">${esc(rep.monthYearLabel)}</div>
+          </div>
+
+          <div class="print-avoid-break" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">
+              <div style="font-size:10px;font-weight:700;color:#15803d;letter-spacing:0.02em;">TOTAL MONTHLY INCOME</div>
+              <div style="font-size:17px;font-weight:800;color:#15803d;margin-top:4px;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(rep.totalIncome))}</div>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">
+              <div style="font-size:10px;font-weight:700;color:#dc2626;letter-spacing:0.02em;">TOTAL MONTHLY EXPENSE</div>
+              <div style="font-size:17px;font-weight:800;color:#dc2626;margin-top:4px;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(rep.totalExpense))}</div>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">
+              <div style="font-size:10px;font-weight:700;color:#1e3a8a;letter-spacing:0.02em;">NET MONTHLY PROFIT</div>
+              <div style="font-size:17px;font-weight:800;color:#1e3a8a;margin-top:4px;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(rep.netProfit))}</div>
+            </div>
+          </div>
+
+          <div class="print-avoid-break" style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-bottom:16px;">
+            <h2 style="margin:0 0 10px;font-size:13px;font-weight:800;color:#0f172a;">Expense Breakdown Ledger</h2>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${rep.breakdown.map(row => `
+                <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;font-size:12px;">
+                  <span style="font-weight:600;color:#1e293b;">${esc(row.label)}</span>
+                  <span style="font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(row.amount))}</span>
+                </div>
+              `).join('')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 4px 0;margin-top:6px;border-top:1px solid #cbd5e1;font-size:12px;">
+              <span style="font-weight:700;color:#334155;">Total Monthly Expense</span>
+              <span style="font-weight:800;color:#dc2626;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(rep.totalExpense))}</span>
+            </div>
+          </div>
+
+          <div style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:14px;padding:14px;">
+            <h2 style="margin:0 0 10px;font-size:13px;font-weight:800;color:#0f172a;">Monthly Stock - Aluminium Workshop</h2>
+            <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+              <table style="width:100%;border-collapse:collapse;font-size:11px;">
+                <thead>
+                  <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#475569;">
+                    <th style="text-align:left;padding:7px 10px;font-weight:700;">Saman</th>
+                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">IN</th>
+                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">OUT</th>
+                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:105px;">Paise (Rs.)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${MONTHLY_STOCK_CATALOG.map(cat => `
+                    <tr style="background:#f1f5f9;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;">
+                      <td colspan="4" style="padding:5px 10px;font-size:10px;font-weight:800;color:#334155;letter-spacing:0.03em;">${esc(cat.title)}</td>
+                    </tr>
+                    ${cat.items.map(item => {
+                      const e = getMonthlyStockEntry(rep.monthKey, item.key);
+                      return `
+                        <tr class="print-avoid-break" style="border-bottom:1px solid #f1f5f9;">
+                          <td style="padding:6px 10px;color:#0f172a;font-weight:500;">${esc(item.name)}</td>
+                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.inQty))}</td>
+                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.outQty))}</td>
+                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:#0f172a;">${esc(fmtReportRs(e.paise))}</td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  `).join('')}
+                  <tr style="background:#f8fafc;border-top:1.5px solid #cbd5e1;font-weight:800;color:#0f172a;">
+                    <td style="padding:7px 10px;">Total</td>
+                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalIn))}</td>
+                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalOut))}</td>
+                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(tot.totalPaise))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function generateMonthlyFinancialReportPdfBlob(monthKey) {
+      const libs = window.__DK_INVOICE_LIBS__;
+      if (!libs || !libs.jsPDF) return null;
+      const { jsPDF } = libs;
+      const rep = getMonthlyFinancialReportData(monthKey);
+      const tot = getMonthlyStockTotals(rep.monthKey);
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageW = 210;
+      const ml = 12;
+      const mr = 12;
+      const contentW = pageW - ml - mr;
+      const rightX = pageW - mr;
+      let y = 14;
+
+      // White background
+      doc.setFillColor(255, 255, 255);
+      doc.rect(0, 0, pageW, 297, 'F');
+
+      // Header: Title top-left, Month/Year centered below
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Monthly Financial Report', ml, y);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.35);
+      doc.line(ml, y + 3, rightX, y + 3);
+      y += 10;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(30, 41, 59);
+      doc.text(rep.monthYearLabel, pageW / 2, y, { align: 'center' });
+      y += 6;
+
+      // Top Summary Cards - 3 in one row
+      const cardGap = 3.5;
+      const cardW = (contentW - cardGap * 2) / 3;
+      const cardH = 17;
+      const kpiCards = [
+        { label: 'TOTAL MONTHLY INCOME', value: fmtReportRs(rep.totalIncome), r: 21, g: 128, b: 61 },
+        { label: 'TOTAL MONTHLY EXPENSE', value: fmtReportRs(rep.totalExpense), r: 220, g: 38, b: 38 },
+        { label: 'NET MONTHLY PROFIT', value: fmtReportRs(rep.netProfit), r: 30, g: 58, b: 138 }
+      ];
+      kpiCards.forEach((c, idx) => {
+        const cx = ml + idx * (cardW + cardGap);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(cx, y, cardW, cardH, 2.5, 2.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(c.r, c.g, c.b);
+        doc.text(c.label, cx + 3.5, y + 5.5);
+        doc.setFontSize(11.5);
+        doc.text(c.value, cx + 3.5, y + 12.8);
+      });
+      y += cardH + 5;
+
+      // Section 2: Expense Breakdown Ledger (light grey container, white cards inside)
+      const ledPad = 3.5;
+      const ledRowH = 7.2;
+      const ledGap = 1.6;
+      const ledBoxH = 10 + rep.breakdown.length * (ledRowH + ledGap) + 7.5;
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(ml, y, contentW, ledBoxH, 3, 3, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Expense Breakdown Ledger', ml + ledPad, y + 6);
+      let ly = y + 9.5;
+      rep.breakdown.forEach(row => {
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(ml + ledPad, ly, contentW - ledPad * 2, ledRowH, 2, 2, 'FD');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(row.label, ml + ledPad + 3, ly + 4.8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text(fmtReportRs(row.amount), rightX - ledPad - 3, ly + 4.8, { align: 'right' });
+        ly += ledRowH + ledGap;
+      });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(51, 65, 85);
+      doc.text('Total Monthly Expense', ml + ledPad + 1, ly + 4.2);
+      doc.setTextColor(220, 38, 38);
+      doc.text(fmtReportRs(rep.totalExpense), rightX - ledPad - 1, ly + 4.2, { align: 'right' });
+      y += ledBoxH + 5;
+
+      // Section 3: Monthly Stock - Aluminium Workshop
+      const catRowH = 5.4;
+      const itemRowH = 5.4;
+      const hdrH = 6.5;
+      const totRowH = 6.2;
+      const totalTableRowsH = hdrH + MONTHLY_STOCK_CATALOG.reduce((s, c) => s + catRowH + c.items.length * itemRowH, 0) + totRowH;
+      const stockBoxH = 10 + totalTableRowsH + 3.5;
+
+      if (y + stockBoxH > 286) {
+        doc.addPage();
+        doc.setFillColor(255, 255, 255);
+        doc.rect(0, 0, pageW, 297, 'F');
+        y = 14;
+      }
+
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(ml, y, contentW, stockBoxH, 3, 3, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Monthly Stock - Aluminium Workshop', ml + ledPad, y + 6);
+
+      const tblX = ml + ledPad;
+      const tblW = contentW - ledPad * 2;
+      let ty = y + 9;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(tblX, ty, tblW, totalTableRowsH, 2, 2, 'FD');
+
+      const colInR = tblX + tblW - 48;
+      const colOutR = tblX + tblW - 28;
+      const colPaiseR = tblX + tblW - 3;
+
+      // Table Header
+      doc.setFillColor(248, 250, 252);
+      doc.rect(tblX, ty, tblW, hdrH, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text('Saman', tblX + 3, ty + 4.5);
+      doc.text('IN', colInR, ty + 4.5, { align: 'right' });
+      doc.text('OUT', colOutR, ty + 4.5, { align: 'right' });
+      doc.text('Paise (Rs.)', colPaiseR, ty + 4.5, { align: 'right' });
+      doc.setDrawColor(226, 232, 240);
+      doc.line(tblX, ty + hdrH, tblX + tblW, ty + hdrH);
+      ty += hdrH;
+
+      MONTHLY_STOCK_CATALOG.forEach(cat => {
+        doc.setFillColor(241, 245, 259);
+        doc.rect(tblX, ty, tblW, catRowH, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(51, 65, 85);
+        doc.text(cat.title, tblX + 3, ty + 3.9);
+        doc.setDrawColor(226, 232, 240);
+        doc.line(tblX, ty + catRowH, tblX + tblW, ty + catRowH);
+        ty += catRowH;
+
+        cat.items.forEach(item => {
+          const e = getMonthlyStockEntry(rep.monthKey, item.key);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(15, 23, 42);
+          doc.text(item.name, tblX + 3, ty + 3.9);
+          doc.text(formatStockQtyDisplay(e.inQty), colInR, ty + 3.9, { align: 'right' });
+          doc.text(formatStockQtyDisplay(e.outQty), colOutR, ty + 3.9, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.text(fmtReportRs(e.paise), colPaiseR, ty + 3.9, { align: 'right' });
+          doc.setDrawColor(241, 245, 249);
+          doc.line(tblX, ty + itemRowH, tblX + tblW, ty + itemRowH);
+          ty += itemRowH;
+        });
+      });
+
+      // Totals Row
+      doc.setFillColor(248, 250, 252);
+      doc.rect(tblX, ty, tblW, totRowH, 'F');
+      doc.setDrawColor(203, 213, 225);
+      doc.line(tblX, ty, tblX + tblW, ty);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Total', tblX + 3, ty + 4.3);
+      doc.text(formatStockQtyDisplay(tot.totalIn), colInR, ty + 4.3, { align: 'right' });
+      doc.text(formatStockQtyDisplay(tot.totalOut), colOutR, ty + 4.3, { align: 'right' });
+      doc.text(fmtReportRs(tot.totalPaise), colPaiseR, ty + 4.3, { align: 'right' });
+
+      return doc.output('blob');
+    }
+
+    async function printMonthlyFinancialReport(monthKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : (ui.reportMonthKey || currentMonthKey());
+      const root = document.getElementById('print-root');
+      if (root) {
+        root.innerHTML = buildMonthlyFinancialReportPrintHtml(mk);
+      }
+      try {
+        const blob = await generateMonthlyFinancialReportPdfBlob(mk);
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `Monthly_Financial_Report_${mk}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1800);
+          toast('Monthly Financial Report PDF downloaded ✓', 'success');
+        }
+      } catch (e) {}
+      setTimeout(() => {
+        try { window.print(); } catch (e) {}
+      }, 200);
+    }
+
+    function renderReport() {
+      const mk = /^\d{4}-\d{2}$/.test(String(ui.reportMonthKey || '')) ? String(ui.reportMonthKey) : currentMonthKey();
+      ui.reportMonthKey = mk;
+      const selYear = mk.slice(0, 4);
+      const selMonth = mk.slice(5, 7);
+      const availYears = getReportAvailableYears(mk);
+      const rep = getMonthlyFinancialReportData(mk);
+      const stockTotals = getMonthlyStockTotals(mk);
 
       return `
-        <div class="space-y-4">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h1 class="text-xl font-extrabold">${L('Monthly & Profit Report', 'التقرير الشهري والأرباح')}</h1>
-              <p class="text-xs text-sec mt-0.5">${L('Active Month', 'الشهر الحالي')}: ${esc(formatMonthLabel(curMKey))}</p>
+        <div class="max-w-4xl mx-auto bg-white text-slate-900 rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-5">
+          <!-- HEADER -->
+          <div class="space-y-3 border-b border-slate-200 pb-4">
+            <div class="flex items-center justify-between gap-3">
+              <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900">Monthly Financial Report</h1>
+              <button type="button" data-action="print-monthly-report" class="px-3.5 sm:px-4 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">PRINT REPORT</button>
             </div>
-            <button type="button" data-action="print-summary" class="px-4 h-10 rounded-xl glass-card text-xs font-semibold cursor-pointer">${L('Export PDF', 'تصدير PDF')}</button>
-          </div>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div class="glass-card rounded-2xl p-4"><div class="text-xs text-sec">${L('This Month Income', 'دخل هذا الشهر')}</div><div class="text-base font-bold text-emerald-400 tabular-nums mt-1">${esc(fmtRs(m.monthIncome))}</div></div>
-            <div class="glass-card rounded-2xl p-4"><div class="text-xs text-sec">${L('This Month Expense', 'مصاريف هذا الشهر')}</div><div class="text-base font-bold text-orange-400 tabular-nums mt-1">${esc(fmtRs(m.monthExpense))}</div></div>
-            <div class="glass-card rounded-2xl p-4"><div class="text-xs text-sec">${L('All-Time Profit', 'إجمالي الأرباح')}</div><div class="text-base font-bold text-amber-300 tabular-nums mt-1">${esc(fmtRs(m.totalProfit))}</div></div>
-            <div class="glass-card rounded-2xl p-4"><div class="text-xs text-sec">${L('Stock Valuation', 'تقييم المخزون')}</div><div class="text-base font-bold text-cyan-300 tabular-nums mt-1">${esc(fmtRs(stockVal))}</div></div>
-          </div>
-
-          <!-- Carried-Forward Pending Balances (Active Until Cleared) -->
-          <div class="glass-card rounded-3xl p-5 space-y-3 border border-amber-400/25">
-            <div class="flex items-center justify-between">
-              <h2 class="text-sm font-bold">${L('Carried Forward Pending Payments (Udhaar)', 'المستحقات المرحلة (الديون)')}</h2>
-              <span class="text-[11px] text-amber-300 font-bold">${L('Active until paid ✓', 'نشط حتى السداد ✓')}</span>
-            </div>
-            <div class="grid grid-cols-2 gap-3 text-xs">
-              <button type="button" data-nav="customers" class="rounded-2xl bg-white/5 border border-white/10 p-3 text-start cursor-pointer">
-                <div class="text-sec">${L('Total Udhaar (Customers)', 'إجمالي ديون العملاء')}</div>
-                <div class="text-base font-extrabold text-amber-400 tabular-nums mt-1">${esc(fmtRs(m.custBaqaya))}</div>
-                <div class="text-[11px] text-mut mt-0.5">${m.baqayaBills} ${L('pending accounts', 'حسابات معلقة')}</div>
-              </button>
-              <button type="button" data-nav="party" class="rounded-2xl bg-white/5 border border-white/10 p-3 text-start cursor-pointer">
-                <div class="text-sec">${L('Party / Dealer Dues', 'مستحقات الموردين')}</div>
-                <div class="text-base font-extrabold text-rose-400 tabular-nums mt-1">${esc(fmtRs(m.supBaqaya))}</div>
-                <div class="text-[11px] text-mut mt-0.5">${state.suppliers.length} ${L('suppliers', 'موردين')}</div>
-              </button>
-            </div>
-          </div>
-
-          <div class="glass-card rounded-3xl p-5 space-y-3">
-            <h2 class="text-sm font-bold">${L('Expense Breakdown by Category', 'تفصيل المصاريف حسب الفئة')}</h2>
-            ${Object.keys(catTotals).length === 0 ? `<p class="text-xs text-sec">${L('No expenses logged yet.', 'لا توجد مصاريف مسجلة بعد.')}</p>` : Object.entries(catTotals).map(([cat, amt]) => `
-              <div class="flex items-center justify-between text-xs py-1.5 border-b border-white/10 last:border-0">
-                <span class="font-medium">${esc(trCat(cat))}</span>
-                <span class="font-bold text-orange-400 tabular-nums">${esc(fmtRs(amt))}</span>
+            <div class="text-center space-y-2">
+              <div class="text-base sm:text-lg font-bold text-slate-800">${esc(rep.monthYearLabel)}</div>
+              <div class="inline-flex items-center justify-center gap-2">
+                <select id="report-filter-month" aria-label="Filter Month" class="h-9 px-3 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold cursor-pointer focus:outline-none focus:border-blue-600">
+                  ${REPORT_MONTH_NAMES.map((mName, idx) => {
+                    const mVal = String(idx + 1).padStart(2, '0');
+                    return `<option value="${mVal}" ${selMonth === mVal ? 'selected' : ''}>${esc(mName)}</option>`;
+                  }).join('')}
+                </select>
+                <select id="report-filter-year" aria-label="Filter Year" class="h-9 px-3 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold tabular-nums cursor-pointer focus:outline-none focus:border-blue-600">
+                  ${availYears.map(yr => `<option value="${esc(yr)}" ${selYear === yr ? 'selected' : ''}>${esc(yr)}</option>`).join('')}
+                </select>
               </div>
-            `).join('')}
+            </div>
           </div>
 
-          <div class="glass-card rounded-3xl p-5 space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <h2 class="text-sm font-bold">${L('Closed Months Archive 🔒', 'أرشيف الأشهر المغلقة 🔒')}</h2>
-                <p class="text-xs text-sec">${L('Automatically locks & archives at month-end 23:59 (Read-Only).', 'يتم الإغلاق والأرشفة تلقائياً نهاية كل شهر (للقراءة فقط).')}</p>
-              </div>
-              <button type="button" data-action="archive-now" class="px-3 h-9 rounded-xl glass-card text-xs font-semibold shrink-0 cursor-pointer">${L('Snapshot Month', 'حفظ لقطة للشهر')}</button>
+          <!-- TOP SUMMARY CARDS - 3 cards in one row -->
+          <div class="grid grid-cols-3 gap-2 sm:gap-4">
+            <div class="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 sm:p-4">
+              <div class="text-[9.5px] sm:text-[11px] font-bold text-emerald-700 tracking-wide leading-tight">TOTAL MONTHLY INCOME</div>
+              <div class="text-sm sm:text-xl font-extrabold text-emerald-700 tabular-nums mt-1.5 truncate">${esc(fmtReportRs(rep.totalIncome))}</div>
             </div>
-            ${state.archivedReports.length === 0 ? `<p class="text-xs text-sec">${L('No archived months yet.', 'لا توجد أشهر مؤرشفة بعد.')}</p>` : [...state.archivedReports].reverse().map(r => {
-              const isExp = ui.expandedArchiveMonth === r.monthKey;
-              const isLocked = r.closed !== false && r.monthKey < curMKey;
-              const staffSnap = Array.isArray(r.staffSnapshot) ? r.staffSnapshot : [];
-              const cf = r.carryForward || r.pendingCarryForward || {};
-              return `
-                <div class="rounded-2xl bg-white/5 border border-white/10 overflow-hidden">
-                  <button type="button" data-toggle-archive="${esc(r.monthKey)}" class="w-full p-3.5 flex items-center justify-between text-xs text-start cursor-pointer hover:bg-white/5">
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <span class="font-bold text-sm">${esc(isAr() ? formatMonthLabel(r.monthKey) : (r.label || formatMonthLabel(r.monthKey)))}</span>
-                        ${isLocked ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold">🔒 ${L('Closed', 'مغلق')}</span>` : `<span class="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 text-[10px] font-bold">${L('Snapshot', 'لقطة')}</span>`}
-                      </div>
-                      <div class="text-sec mt-0.5">${r.ordersCount || 0} ${L('orders', 'طلبات')} · ${L('Inc', 'دخل')} ${esc(fmtRs(r.income))} · ${L('Exp', 'مصروف')} ${esc(fmtRs(r.expense))}</div>
-                    </div>
-                    <div class="text-end">
-                      <div class="font-extrabold tabular-nums text-sm ${r.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${esc(fmtRs(r.profit))}</div>
-                      <div class="text-[10px] text-cyan-300 font-semibold">${isExp ? L('Hide ▲', 'إخفاء ▲') : L('Details ▼', 'التفاصيل ▼')}</div>
-                    </div>
-                  </button>
-                  ${isExp ? `
-                    <div class="px-3.5 pb-3.5 pt-2 border-t border-white/10 space-y-2.5 text-xs">
-                      <div class="grid grid-cols-3 gap-2 tabular-nums">
-                        <div class="rounded-xl bg-white/5 p-2"><div class="text-[10px] text-sec">${L('Income', 'الدخل')}</div><div class="font-bold text-emerald-400">${esc(fmtRs(r.income))}</div></div>
-                        <div class="rounded-xl bg-white/5 p-2"><div class="text-[10px] text-sec">${L('Expense', 'المصاريف')}</div><div class="font-bold text-orange-400">${esc(fmtRs(r.expense))}</div></div>
-                        <div class="rounded-xl bg-white/5 p-2"><div class="text-[10px] text-sec">${L('Net Profit', 'صافي الربح')}</div><div class="font-bold ${r.profit >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(fmtRs(r.profit))}</div></div>
-                      </div>
-                      ${(cf.customerPending !== undefined || cf.partyPending !== undefined) ? `
-                        <div class="rounded-xl bg-amber-500/10 border border-amber-400/25 p-2.5 flex justify-between tabular-nums">
-                          <span>${L('Carry-Forward Customers', 'مرحل للعملاء')}: <strong class="text-amber-300">${esc(fmtRs(cf.customerPending || 0))}</strong></span>
-                          <span>${L('Party', 'الموردون')}: <strong class="text-rose-300">${esc(fmtRs(cf.partyPending || 0))}</strong></span>
-                        </div>
-                      ` : ''}
-                      ${staffSnap.length > 0 ? `
-                        <div class="space-y-1">
-                          <div class="text-[11px] font-bold text-sec">${L('Staff Snapshot', 'ملخص الموظفين')} (${esc(isAr() ? formatMonthLabel(r.monthKey) : r.label)})</div>
-                          ${staffSnap.map(st => `
-                            <div class="flex justify-between py-1 border-b border-white/10 last:border-0 tabular-nums">
-                              <span>${esc(st.name)} (${esc(st.role)})</span>
-                              <span>${L('Sal', 'راتب')}: ${esc(fmtRs(st.salaryPaid))} · ${L('Adv', 'سلفة')}: ${esc(fmtRs(st.advances))}</span>
-                            </div>
-                          `).join('')}
-                        </div>
-                      ` : ''}
-                    </div>
-                  ` : ''}
-                </div>
-              `;
-            }).join('')}
+            <div class="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 sm:p-4">
+              <div class="text-[9.5px] sm:text-[11px] font-bold text-red-600 tracking-wide leading-tight">TOTAL MONTHLY EXPENSE</div>
+              <div class="text-sm sm:text-xl font-extrabold text-red-600 tabular-nums mt-1.5 truncate">${esc(fmtReportRs(rep.totalExpense))}</div>
+            </div>
+            <div class="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 sm:p-4">
+              <div class="text-[9.5px] sm:text-[11px] font-bold text-blue-950 tracking-wide leading-tight">NET MONTHLY PROFIT</div>
+              <div class="text-sm sm:text-xl font-extrabold text-blue-950 tabular-nums mt-1.5 truncate">${esc(fmtReportRs(rep.netProfit))}</div>
+            </div>
           </div>
+
+          <!-- SECTION 2: EXPENSE BREAKDOWN LEDGER -->
+          <section class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 sm:p-5 space-y-2.5">
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Expense Breakdown Ledger</h2>
+            <div class="space-y-2">
+              ${rep.breakdown.map(row => `
+                <button type="button" data-nav="${esc(row.nav)}" class="w-full rounded-xl bg-white hover:bg-slate-50 border border-slate-200 px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer">
+                  <span class="text-xs sm:text-sm font-semibold text-slate-800">${esc(row.label)}</span>
+                  <span class="text-xs sm:text-sm font-bold text-slate-900 tabular-nums shrink-0">${esc(fmtReportRs(row.amount))}</span>
+                </button>
+              `).join('')}
+            </div>
+            <div class="flex items-center justify-between pt-2 px-1 border-t border-slate-200 text-xs sm:text-sm">
+              <span class="font-bold text-slate-700">Total Monthly Expense</span>
+              <span class="font-extrabold text-red-600 tabular-nums">${esc(fmtReportRs(rep.totalExpense))}</span>
+            </div>
+          </section>
+
+          <!-- SECTION 3: MONTHLY STOCK - ALUMINIUM WORKSHOP -->
+          <section class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 sm:p-5 space-y-3">
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Monthly Stock - Aluminium Workshop</h2>
+            <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+              <table class="w-full min-w-[330px] border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr class="bg-slate-100 border-b border-slate-200 text-[11px] sm:text-xs font-bold text-slate-600">
+                    <th class="text-left px-3 py-2.5">Saman</th>
+                    <th class="text-right px-2 py-2.5 w-[70px] sm:w-[92px]">IN</th>
+                    <th class="text-right px-2 py-2.5 w-[70px] sm:w-[92px]">OUT</th>
+                    <th class="text-right px-3 py-2.5 w-[96px] sm:w-[126px]">Paise (Rs.)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${MONTHLY_STOCK_CATALOG.map(cat => `
+                    <tr class="bg-slate-100/80 border-y border-slate-200">
+                      <td colspan="4" class="px-3 py-2 text-[11px] font-extrabold text-slate-700 tracking-wide">${esc(cat.title)}</td>
+                    </tr>
+                    ${cat.items.map(item => {
+                      const entry = getMonthlyStockEntry(mk, item.key);
+                      const inVal = entry.inQty ? String(entry.inQty) : '';
+                      const outVal = entry.outQty ? String(entry.outQty) : '';
+                      const paiseVal = entry.paise ? String(entry.paise) : '';
+                      return `
+                        <tr class="border-b border-slate-100 last:border-0">
+                          <td class="px-3 py-2 text-xs sm:text-[13px] font-medium text-slate-800">${esc(item.name)}</td>
+                          <td class="px-1.5 sm:px-2 py-1.5">
+                            <input type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(inVal)}" data-monthly-stock-input="${esc(mk)}:${esc(item.key)}:in" aria-label="${esc(item.name)} IN" class="w-full h-9 px-2 rounded-lg bg-slate-50 border border-slate-200 text-right text-xs sm:text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:bg-white" />
+                          </td>
+                          <td class="px-1.5 sm:px-2 py-1.5">
+                            <input type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(outVal)}" data-monthly-stock-input="${esc(mk)}:${esc(item.key)}:out" aria-label="${esc(item.name)} OUT" class="w-full h-9 px-2 rounded-lg bg-slate-50 border border-slate-200 text-right text-xs sm:text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:bg-white" />
+                          </td>
+                          <td class="px-1.5 sm:px-3 py-1.5">
+                            <input type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(paiseVal)}" data-monthly-stock-input="${esc(mk)}:${esc(item.key)}:paise" aria-label="${esc(item.name)} Paise (Rs.)" class="w-full h-9 px-2 rounded-lg bg-slate-50 border border-slate-200 text-right text-xs sm:text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-blue-600 focus:bg-white" />
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  `).join('')}
+                </tbody>
+                <tfoot>
+                  <tr class="bg-slate-100 border-t border-slate-300 text-xs sm:text-sm font-extrabold text-slate-900">
+                    <td class="px-3 py-2.5">Total</td>
+                    <td id="monthly-stock-total-in" class="px-2 py-2.5 text-right tabular-nums">${esc(formatStockQtyDisplay(stockTotals.totalIn))}</td>
+                    <td id="monthly-stock-total-out" class="px-2 py-2.5 text-right tabular-nums">${esc(formatStockQtyDisplay(stockTotals.totalOut))}</td>
+                    <td id="monthly-stock-total-paise" class="px-3 py-2.5 text-right tabular-nums">${esc(fmtReportRs(stockTotals.totalPaise))}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
         </div>
       `;
     }
@@ -12077,6 +12742,21 @@
 
     function captureInitialUrlDeviceAction() {
       try {
+        const pre = window.__DK_INITIAL_DEVICE_ACTION__;
+        if (pre && (pre.action === 'allow' || pre.action === 'deny') && pre.reqId && pre.token) {
+          ui.urlDeviceAction = {
+            status: 'loading',
+            started: false,
+            action: pre.action,
+            uid: String(pre.uid || ''),
+            reqId: String(pre.reqId || ''),
+            token: String(pre.token || ''),
+            message: L('Verifying approval link...', 'جاري التحقق من رابط الموافقة...'),
+            info: null
+          };
+          delete window.__DK_INITIAL_DEVICE_ACTION__;
+          return;
+        }
         const sp = new URLSearchParams(window.location.search || '');
         const action = String(sp.get('deviceAction') || '').trim().toLowerCase();
         const uid = String(sp.get('uid') || '').trim();
@@ -12111,31 +12791,35 @@
       } catch (e) {}
       try {
         const decision = actObj.action === 'allow' ? 'allowed' : 'denied';
-        const res = await cloud.resolveDeviceApprovalLink(actObj.reqId, decision, actObj.token);
+        const res = await cloud.resolveDeviceApprovalLink(actObj.reqId, decision, actObj.token, actObj.uid);
         const info = res.data || preInfo || {};
-        if (res.decision === 'allowed') {
+        if (res.alreadyUsed || res.expired) {
           ui.urlDeviceAction = {
-            status: res.alreadyResolved ? 'already-allowed' : 'allowed',
-            message: res.alreadyResolved ? 'Ye device pehle hi allow ho chuka hai ✓' : 'Yes, Ye Device Allow Ho Gaya Hai ✓',
+            status: 'expired',
+            message: res.alreadyUsed
+              ? L('This approval link was already used and has expired.', 'تم استخدام رابط الموافقة هذا بالفعل وانتهت صلاحيته.')
+              : L('This approval link has expired. Request a new login.', 'انتهت صلاحية رابط الموافقة هذا. اطلب تسجيل دخول جديد.'),
+            info
+          };
+        } else if (res.decision === 'allowed') {
+          ui.urlDeviceAction = {
+            status: 'allowed',
+            message: 'Device Approved',
             info
           };
         } else {
-          if (!res.alreadyResolved) {
-            sendDeviceApprovalEmail({
-              kind: 'blocked-alert',
-              uid: info.uid || actObj.uid || '',
-              toEmail: info.ownerEmail || '',
-              ownerName: info.ownerName || 'Owner',
-              deviceName: info.deviceName || 'Unknown Device',
-              loginDateTime: info.loginDateTime || formatDeviceLoginTime(Date.now()),
-              location: info.location || '',
-              ip: info.ip || '',
-              browserVersion: info.browserVersion || ''
+          if (cloud.auth?.currentUser?.uid && cloud.auth.currentUser.uid === String(info.uid || actObj.uid || '')) {
+            cloud.recordBlockedLoginAttempt(cloud.auth.currentUser.uid, {
+              deviceId: String(info.deviceId || ''),
+              deviceName: String(info.deviceName || 'Unknown Device'),
+              ip: String(info.ip || 'Unknown'),
+              location: String(info.location || ''),
+              browserVersion: String(info.browserVersion || '')
             }).catch(() => {});
           }
           ui.urlDeviceAction = {
-            status: res.alreadyResolved ? 'already-denied' : 'denied',
-            message: 'Owner ne Is Device ko Allow Nahi Kiya',
+            status: 'denied',
+            message: 'Device Blocked',
             info
           };
         }
@@ -13200,6 +13884,7 @@
       else if (act === 'toggle-hide-balance') { state.settings.hideBalance = !state.settings.hideBalance; saveState(); render(); }
       else if (act === 'print-summary') { openModal('print-report-preview'); }
       else if (act === 'print-report-now') { closeModal(); await printWorkshopSummaryWithFallback(); }
+      else if (act === 'print-monthly-report') { await printMonthlyFinancialReport(ui.reportMonthKey || currentMonthKey()); }
       else if (act === 'share-report-wa') { await shareWorkshopSummaryOnWhatsApp(); }
       else if (act === 'print-records-pdf') { printRecordsListReport(); }
       else if (act === 'export-excel') { exportToExcel(); }
@@ -15142,10 +15827,39 @@
         applyAppBackground();
         return;
       }
+      if (t.hasAttribute && t.hasAttribute('data-monthly-stock-input')) {
+        const [mk, itemKey, field] = String(t.getAttribute('data-monthly-stock-input') || '').split(':');
+        if (mk && itemKey && field) {
+          setMonthlyStockEntryValue(mk, itemKey, field, t.value);
+          updateMonthlyStockTotalsDom(mk);
+          scheduleMonthlyStockSave();
+        }
+        return;
+      }
     });
 
     document.addEventListener('change', async (e) => {
       const t = e.target;
+      if (t.id === 'report-filter-month' || t.id === 'report-filter-year') {
+        const curMk = /^\d{4}-\d{2}$/.test(String(ui.reportMonthKey || '')) ? String(ui.reportMonthKey) : currentMonthKey();
+        const curY = curMk.slice(0, 4);
+        const curM = curMk.slice(5, 7);
+        const nextY = document.getElementById('report-filter-year')?.value || curY;
+        const nextM = document.getElementById('report-filter-month')?.value || curM;
+        ui.reportMonthKey = `${nextY}-${nextM}`;
+        render();
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-monthly-stock-input')) {
+        const [mk, itemKey, field] = String(t.getAttribute('data-monthly-stock-input') || '').split(':');
+        if (mk && itemKey && field) {
+          setMonthlyStockEntryValue(mk, itemKey, field, t.value);
+          updateMonthlyStockTotalsDom(mk);
+          saveState();
+          await flushCloudSync();
+        }
+        return;
+      }
       if (t.name === 'app-language') {
         const nextLang = t.value === 'ar' ? 'ar' : 'en';
         if (currentLang !== nextLang) {
