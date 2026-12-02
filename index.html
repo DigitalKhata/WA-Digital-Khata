@@ -43,63 +43,94 @@
   <style>
     :root, html[data-theme="dark-blue"] {
       --bg-canvas: #04091a;
+      --theme-bg: #04091a;
+      --app-bg: var(--theme-bg);
+      --app-wallpaper: none;
       --bg-glow-1: rgba(37, 99, 235, 0.24);
       --bg-glow-2: rgba(6, 182, 212, 0.14);
-      --glass-bg: rgba(15, 31, 68, 0.56);
-      --glass-bg-strong: rgba(10, 19, 44, 0.88);
+      --card-bg: rgba(15, 31, 68, 0.90);
+      --glass-bg: var(--card-bg);
+      --glass-bg-strong: rgba(10, 19, 44, 0.92);
       --glass-border: rgba(255, 255, 255, 0.30);
-      --input-bg: rgba(7, 14, 33, 0.72);
+      --input-bg: rgba(7, 14, 33, 0.78);
       --text-primary: #f8fafc;
       --text-secondary: #cbd5e1;
       --text-muted: #94a3b8;
-      --nav-bg: rgba(15, 31, 68, 0.56);
+      --nav-bg: rgba(15, 31, 68, 0.72);
       --accent: #38bdf8;
       --accent-soft: rgba(56, 189, 248, 0.14);
     }
     html[data-theme="light"] {
       --bg-canvas: #FFFFFF;
+      --theme-bg: #FFFFFF;
+      --app-bg: var(--theme-bg);
+      --app-wallpaper: none;
       --bg-glow-1: rgba(37, 99, 235, 0.06);
       --bg-glow-2: rgba(14, 165, 233, 0.06);
-      --glass-bg: #EAF4FF;
-      --glass-bg-strong: #DDEFFF;
+      --card-bg: rgba(255, 255, 255, 0.90);
+      --glass-bg: var(--card-bg);
+      --glass-bg-strong: rgba(241, 246, 255, 0.94);
       --glass-border: #BFD9FF;
       --input-bg: #FFFFFF;
       --text-primary: #0F2340;
       --text-secondary: #33507A;
       --text-muted: #5B7399;
-      --nav-bg: rgba(234, 244, 255, 0.85);
+      --nav-bg: rgba(234, 244, 255, 0.88);
       --accent: #2563EB;
       --accent-soft: rgba(37, 99, 235, 0.12);
     }
     html[data-theme="purple"] {
       --bg-canvas: #0e0720;
+      --theme-bg: #0e0720;
+      --app-bg: var(--theme-bg);
+      --app-wallpaper: none;
       --bg-glow-1: rgba(168, 85, 247, 0.25);
       --bg-glow-2: rgba(236, 72, 153, 0.14);
-      --glass-bg: rgba(38, 20, 76, 0.62);
-      --glass-bg-strong: rgba(20, 10, 44, 0.90);
+      --card-bg: rgba(38, 20, 76, 0.90);
+      --glass-bg: var(--card-bg);
+      --glass-bg-strong: rgba(20, 10, 44, 0.92);
       --glass-border: rgba(255, 255, 255, 0.30);
-      --input-bg: rgba(16, 9, 36, 0.78);
+      --input-bg: rgba(16, 9, 36, 0.80);
       --text-primary: #faf5ff;
       --text-secondary: #e9d5ff;
       --text-muted: #c4b5fd;
-      --nav-bg: rgba(28, 14, 58, 0.62);
+      --nav-bg: rgba(28, 14, 58, 0.72);
       --accent: #c084fc;
       --accent-soft: rgba(192, 132, 252, 0.16);
     }
     html[data-theme="black"] {
       --bg-canvas: #050507;
+      --theme-bg: #050507;
+      --app-bg: var(--theme-bg);
+      --app-wallpaper: none;
       --bg-glow-1: rgba(59, 130, 246, 0.14);
       --bg-glow-2: rgba(148, 163, 184, 0.08);
-      --glass-bg: rgba(18, 19, 24, 0.68);
-      --glass-bg-strong: rgba(14, 15, 19, 0.92);
+      --card-bg: rgba(18, 19, 24, 0.90);
+      --glass-bg: var(--card-bg);
+      --glass-bg-strong: rgba(14, 15, 19, 0.94);
       --glass-border: rgba(255, 255, 255, 0.30);
-      --input-bg: rgba(10, 11, 14, 0.82);
+      --input-bg: rgba(10, 11, 14, 0.84);
       --text-primary: #f8fafc;
       --text-secondary: #d4d4d8;
       --text-muted: #a1a1aa;
-      --nav-bg: rgba(18, 19, 24, 0.68);
+      --nav-bg: rgba(18, 19, 24, 0.74);
       --accent: #60a5fa;
       --accent-soft: rgba(96, 165, 250, 0.14);
+    }
+    html.has-wallpaper {
+      --app-bg: transparent;
+    }
+    html[data-theme="dark-blue"].has-wallpaper {
+      --card-bg: rgba(15, 31, 68, 0.56);
+    }
+    html[data-theme="light"].has-wallpaper {
+      --card-bg: rgba(255, 255, 255, 0.78);
+    }
+    html[data-theme="purple"].has-wallpaper {
+      --card-bg: rgba(38, 20, 76, 0.56);
+    }
+    html[data-theme="black"].has-wallpaper {
+      --card-bg: rgba(18, 19, 24, 0.58);
     }
 
     #app-bg-layer {
@@ -108,7 +139,7 @@
       z-index: 0;
       pointer-events: none;
       overflow: hidden;
-      background-color: var(--bg-canvas);
+      background-color: var(--theme-bg, var(--bg-canvas));
       background-image:
         radial-gradient(65% 45% at 15% 0%, var(--bg-glow-1), transparent 70%),
         radial-gradient(55% 40% at 90% 18%, var(--bg-glow-2), transparent 70%);
@@ -189,7 +220,7 @@
       margin: 0;
       min-height: 100vh;
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      background-color: var(--bg-canvas);
+      background-color: var(--theme-bg, var(--bg-canvas));
       color: var(--text-primary);
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
@@ -243,7 +274,7 @@
       font-family: 'JetBrains Mono', 'Cairo', sans-serif;
     }
     .glass-card {
-      background: var(--glass-bg);
+      background: var(--card-bg, var(--glass-bg));
       border: 1px solid var(--glass-border);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
@@ -298,10 +329,18 @@
     .btn-primary-grad:active { transform: scale(0.985); }
 
     /* Light Theme (White + Light Blue Contrast) text & surface contrast overrides */
-    html[data-theme="light"] body { background-color: #FFFFFF; color: #0F2340; }
+    html[data-theme="light"] body { background-color: var(--theme-bg, #FFFFFF); color: #0F2340; }
     html[data-theme="light"] .glass-card { box-shadow: 0 8px 24px -10px rgba(37, 99, 235, 0.14); }
+    html[data-theme="light"] .glass-card.text-white,
     html[data-theme="light"] .glass-card .text-white,
+    html[data-theme="light"] .glass-strong.text-white,
     html[data-theme="light"] .glass-strong .text-white { color: #0F2340; }
+    html[data-theme="light"] .glass-card .text-white\/85,
+    html[data-theme="light"] .glass-card .text-white\/75,
+    html[data-theme="light"] .glass-card.text-white\/95,
+    html[data-theme="light"] .glass-card .text-white\/95 { color: #33507A; }
+    html[data-theme="light"] .glass-card .text-\[\#F5D061\],
+    html[data-theme="light"] .glass-card .text-\[\#F5D061\]\/90 { color: #B45309; }
     html[data-theme="light"] .btn-primary-grad.text-white,
     html[data-theme="light"] .btn-primary-grad .text-white,
     html[data-theme="light"] .bg-emerald-600.text-white,
@@ -314,18 +353,26 @@
     html[data-theme="light"] .text-cyan-200 { color: #1D4ED8; }
     html[data-theme="light"] .text-emerald-300,
     html[data-theme="light"] .text-emerald-400 { color: #047857; }
+    html[data-theme="light"] .text-amber-200,
     html[data-theme="light"] .text-amber-300,
     html[data-theme="light"] .text-amber-400 { color: #B45309; }
+    html[data-theme="light"] .text-violet-300 { color: #6D28D9; }
+    html[data-theme="light"] .text-rose-200,
     html[data-theme="light"] .text-rose-300,
     html[data-theme="light"] .text-rose-400 { color: #BE123C; }
     html[data-theme="light"] .blue-hero-card .text-emerald-300 { color: #6EE7B7; }
     html[data-theme="light"] .blue-hero-card .text-amber-300 { color: #FDE047; }
     html[data-theme="light"] .blue-hero-card .text-cyan-300 { color: #BAE6FD; }
     html[data-theme="light"] .border-white\/10,
-    html[data-theme="light"] .border-white\/15 { border-color: #BFD9FF; }
+    html[data-theme="light"] .border-white\/15,
+    html[data-theme="light"] .border-white\/20,
+    html[data-theme="light"] .border-white\/25,
+    html[data-theme="light"] .border-white\/30 { border-color: #BFD9FF; }
     html[data-theme="light"] .divide-white\/10 > :not([hidden]) ~ :not([hidden]) { border-color: #BFD9FF; }
     html[data-theme="light"] .bg-white\/5 { background-color: #DDEFFF; }
     html[data-theme="light"] .bg-white\/10 { background-color: rgba(37, 99, 235, 0.12); }
+    html[data-theme="light"] .glass-card.hover\:bg-white\/15:hover,
+    html[data-theme="light"] .glass-card .hover\:bg-white\/15:hover { background-color: rgba(37, 99, 235, 0.10); }
 
     /* Smooth Page Slide + Fade Transition */
     @keyframes pageSlideFade {
@@ -355,7 +402,7 @@
       overflow-x: auto;
       scrollbar-width: none;
       -ms-overflow-style: none;
-      padding: 8px 10px;
+      padding: 10px 12px;
       background: var(--nav-bg);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
@@ -461,33 +508,34 @@
     html[data-theme="light"] .pill-nav-btn[data-nav-tone="indigo"].active { color: #4F46E5; background: rgba(79, 70, 229, 0.12); }
 
     .modules-theme-section {
-      background: var(--glass-bg);
+      background: var(--card-bg, var(--glass-bg));
       border: 1px solid var(--glass-border);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
     }
     .module-theme-card {
-      background: rgba(15, 31, 68, 0.56);
+      background: var(--card-bg, var(--glass-bg));
       color: var(--text-primary);
-      border: 1px solid rgba(255, 255, 255, 0.30);
+      border: 1px solid var(--glass-border);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       box-shadow: 0 6px 18px -6px rgba(2, 6, 23, 0.45);
       transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease;
     }
     html[data-theme="light"] .module-theme-card {
-      background: #FFFFFF;
-      border: 1px solid #BFD9FF;
       box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.16);
-    }
-    html[data-theme="purple"] .module-theme-card {
-      background: rgba(38, 20, 76, 0.62);
-    }
-    html[data-theme="black"] .module-theme-card {
-      background: rgba(24, 25, 31, 0.68);
     }
     .module-theme-card:hover { transform: translateY(-2px); border-color: var(--accent); }
     .module-theme-card:active { transform: scale(0.97); }
+    /* High-Contrast Yellow / White Keyboard Focus Ring */
+    :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"]):focus-visible,
+    body.keyboard-mode-enabled.keyboard-nav-active :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"]):focus {
+      outline: 3px solid #FACC15 !important;
+      outline-offset: 2px !important;
+      box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.94), 0 0 18px rgba(250, 204, 21, 0.72) !important;
+      position: relative;
+      z-index: 25;
+    }
     .emoji-3d {
       filter: drop-shadow(0 4px 6px rgba(15, 23, 42, 0.25));
       line-height: 1;
@@ -1043,6 +1091,7 @@
             blur: 14,
             overlay: 45
           },
+          keyboardMode: null,
           notifications: {
             master: true,
             sound: true,
@@ -1199,6 +1248,7 @@
             owner1Number: migratedQrNum
           },
           driveAutoBackup: rawSettings.driveAutoBackup !== undefined ? Boolean(rawSettings.driveAutoBackup) : true,
+          keyboardMode: typeof rawSettings.keyboardMode === 'boolean' ? rawSettings.keyboardMode : null,
           appBackground: normalizeAppBackground(rawSettings.appBackground),
           notifications: {
             ...def.settings.notifications,
@@ -1222,6 +1272,7 @@
         else mode = 'workshop';
       }
       if (mode === 'gallery' && !img) mode = 'workshop';
+      const prevMode = r.prevMode === 'color' || r.prevMode === 'workshop' ? r.prevMode : '';
       const rawBlur = r.blur !== undefined ? Number(r.blur) : 14;
       const blur = isNaN(rawBlur) ? 14 : Math.min(20, Math.max(0, Math.round(rawBlur)));
       let rawOv = r.overlay !== undefined ? Number(r.overlay) : 45;
@@ -1229,7 +1280,7 @@
       if (rawOv > 0 && rawOv <= 1) rawOv = Math.round(rawOv * 100);
       const overlay = Math.min(70, Math.max(0, Math.round(rawOv)));
       const fit = r.fit === 'contain' ? 'contain' : 'cover';
-      return { mode, imageUrl: img, fit, blur, overlay };
+      return prevMode ? { mode, imageUrl: img, fit, blur, overlay, prevMode } : { mode, imageUrl: img, fit, blur, overlay };
     }
 
     function loadUserCache(uid) {
@@ -1396,7 +1447,10 @@
       pendingBgPreviewFit: 'cover',
       driveBackups: [],
       driveBackupsLoading: false,
-      lastBackgroundedAt: 0
+      lastBackgroundedAt: 0,
+      navStack: [],
+      _lastFocusKey: '',
+      _lastModalOpener: null
     };
 
     let cloudSyncTimer = null;
@@ -1466,50 +1520,38 @@
       const rootStyle = document.documentElement.style;
       const curTheme = state.settings?.theme || 'dark-blue';
 
-      const knownNonHomeViews = new Set([
-        'terms', 'work', 'customers', 'customer-detail', 'order-detail',
-        'stock', 'stock-detail', 'party', 'supplier-detail', 'staff', 'staff-detail',
-        'committee', 'mess', 'diesel', 'rent', 'expenses', 'report', 'payments',
-        'records', 'profile', 'kyc', 'settings', 'login-history', 'admin-inspect'
-      ]);
-      const isDashboardScreen = Boolean(
-        state.session &&
-        !isAdminSession() &&
-        isKycVerified() &&
-        !ui.pendingApproval &&
-        !ui.urlDeviceAction &&
-        !((ui.appLocked || ui.pinLocked) && (state.biometric?.enabled || (state.pinSecurity?.enabled && state.pinSecurity?.hash))) &&
-        (!ui.view || ui.view === 'home' || !knownNonHomeViews.has(ui.view))
-      );
-      const useDashboardDarkGrey = isDashboardScreen && bgCfg.mode !== 'gallery' && !(bgCfg.mode === 'color' && (curTheme === 'light' || curTheme === 'purple'));
-
       let activeSrc = '';
-      if (!useDashboardDarkGrey) {
-        if (bgCfg.mode === 'gallery' && state.session && bgCfg.imageUrl) {
-          activeSrc = bgCfg.imageUrl;
-        } else if (bgCfg.mode !== 'color') {
-          activeSrc = DEFAULT_WORKSHOP_BG_PATH;
-        }
+      if (bgCfg.mode === 'gallery' && state.session && bgCfg.imageUrl) {
+        activeSrc = bgCfg.imageUrl;
+      } else if (bgCfg.mode !== 'color') {
+        activeSrc = DEFAULT_WORKSHOP_BG_PATH;
       }
 
       const hasPhoto = Boolean(activeSrc);
       const blurPx = Math.min(20, Math.max(0, Number(bgCfg.blur ?? 14)));
       const overlayOp = Math.min(0.70, Math.max(0, Number(bgCfg.overlay ?? 45) / 100));
 
+      document.documentElement.classList.toggle('has-wallpaper', hasPhoto);
+
       if (bgLayer) {
         bgLayer.classList.toggle('bg-photo-active', hasPhoto);
-        if (useDashboardDarkGrey) {
-          bgLayer.style.backgroundColor = '#22252B';
-          bgLayer.style.backgroundImage = 'none';
-        } else {
-          bgLayer.style.backgroundColor = '';
-          bgLayer.style.backgroundImage = '';
-        }
+        bgLayer.style.backgroundColor = '';
+        bgLayer.style.backgroundImage = '';
       }
-      document.documentElement.style.backgroundColor = useDashboardDarkGrey ? '#22252B' : '';
+      document.documentElement.style.backgroundColor = '';
       if (document.body) {
-        document.body.style.backgroundColor = useDashboardDarkGrey ? '#22252B' : '';
+        document.body.style.backgroundColor = '';
       }
+
+      if (hasPhoto) {
+        const escapedUrl = `url("${activeSrc.replace(/"/g, '\\"')}")`;
+        rootStyle.setProperty('--app-wallpaper', escapedUrl);
+        rootStyle.setProperty('--app-bg', 'transparent');
+      } else {
+        rootStyle.setProperty('--app-wallpaper', 'none');
+        rootStyle.removeProperty('--app-bg');
+      }
+      rootStyle.removeProperty('--nav-bg');
 
       if (photoEl) {
         if (hasPhoto) {
@@ -1531,7 +1573,7 @@
             'purple': 'rgba(38, 20, 76, 0.76)',
             'black': 'rgba(18, 19, 24, 0.80)'
           };
-          rootStyle.setProperty('--pill-bg', useDashboardDarkGrey ? 'rgba(34, 37, 43, 0.88)' : (pillThemeMap[curTheme] || 'rgba(15, 31, 68, 0.68)'));
+          rootStyle.setProperty('--pill-bg', pillThemeMap[curTheme] || 'rgba(15, 31, 68, 0.68)');
           rootStyle.setProperty('--pill-overlay', '0.18');
         }
       }
@@ -1540,8 +1582,49 @@
       }
     }
 
-    function applyTheme() {
+    function isDesktopKeyboardDefault() {
+      try {
+        const fine = Boolean(window.matchMedia && window.matchMedia('(pointer: fine)').matches);
+        return Boolean(fine || window.innerWidth >= 768);
+      } catch (e) {
+        return window.innerWidth >= 768;
+      }
+    }
+
+    function isKeyboardModeEnabled() {
+      const pref = state.settings?.keyboardMode;
+      if (typeof pref === 'boolean') return pref;
+      return isDesktopKeyboardDefault();
+    }
+
+    function syncKeyboardModeBodyClass() {
+      if (!document.body) return;
+      const enabled = isKeyboardModeEnabled();
+      document.body.classList.toggle('keyboard-mode-enabled', enabled);
+      if (!enabled) {
+        document.body.classList.remove('keyboard-nav-active');
+      }
+    }
+
+    function applyTheme(color, wallpaper) {
       applyLanguage(currentLang);
+      if (color !== undefined && color !== null) {
+        const aliasMap = { blue: 'dark-blue', white: 'light' };
+        const normColor = aliasMap[String(color).toLowerCase()] || String(color).toLowerCase();
+        if (['dark-blue', 'light', 'purple', 'black'].includes(normColor)) {
+          if (!state.settings) state.settings = {};
+          state.settings.theme = normColor;
+        }
+      }
+      if (wallpaper !== undefined) {
+        const curBg = normalizeAppBackground(state.settings?.appBackground);
+        const wpStr = String(wallpaper || '').trim();
+        if (wpStr) {
+          state.settings.appBackground = { ...curBg, mode: 'gallery', imageUrl: wpStr };
+        } else {
+          state.settings.appBackground = { ...curBg, mode: 'color', imageUrl: '', prevMode: 'color' };
+        }
+      }
       let t = state.settings?.theme || loadSavedThemePref() || 'dark-blue';
       if (!['dark-blue', 'light', 'purple', 'black'].includes(t)) t = 'dark-blue';
       saveThemePref(t);
@@ -1549,6 +1632,7 @@
       if (t === 'light') document.documentElement.classList.remove('dark');
       else document.documentElement.classList.add('dark');
       applyAppBackground();
+      syncKeyboardModeBodyClass();
     }
 
     function esc(str) {
@@ -7444,12 +7528,8 @@ ${oTag}/html>`;
       const gr = getWorkshopGreeting();
       const logoSrc = (state.settings?.customLogo || '').trim() || DEFAULT_LOGO_PATH;
 
-      const bgCfgHome = normalizeAppBackground(state.settings?.appBackground);
-      const curThemeHome = state.settings?.theme || 'dark-blue';
-      const useDashDarkGreyHero = bgCfgHome.mode !== 'gallery' && !(bgCfgHome.mode === 'color' && (curThemeHome === 'light' || curThemeHome === 'purple'));
-
       return `
-        <div class="space-y-5">
+        <div class="dashboard-theme-root space-y-5" style="background: var(--app-bg);">
           ${ui.kycWelcomeBanner ? `
             <div class="rounded-2xl bg-emerald-600/90 border border-emerald-400/60 px-4 py-3 text-white flex items-center justify-between gap-3 shadow-lg shadow-emerald-950/50">
               <div class="min-w-0">
@@ -7474,8 +7554,8 @@ ${oTag}/html>`;
             </button>
           ` : ''}
 
-          <!-- 1) TRANSPARENT GLASS + ROYAL GOLD DASHBOARD HERO -->
-          <section class="rounded-3xl ${useDashDarkGreyHero ? 'bg-[#22252B]' : 'bg-white/10 backdrop-blur-xl'} border border-white/30 p-5 text-white shadow-2xl">
+          <!-- 1) THEME-ADAPTIVE TRANSPARENT GLASS + ROYAL GOLD DASHBOARD HERO -->
+          <section class="glass-card rounded-3xl p-5 text-white shadow-2xl">
             <div class="flex items-center justify-between gap-2.5">
               <div class="flex items-center gap-2.5 min-w-0">
                 <button type="button" data-action="refresh-dashboard" aria-label="${esc(L('Refresh Dashboard', 'تحديث لوحة التحكم'))}" title="${esc(L('Refresh Dashboard', 'تحديث لوحة التحكم'))}" class="w-10 h-10 rounded-full bg-[#071330] ring-2 ring-[#C9A227]/90 shadow-md overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform">
@@ -7488,11 +7568,11 @@ ${oTag}/html>`;
                 </div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
-                <button type="button" id="dashboard-bell-btn" data-modal="notifications" aria-label="${esc(L('Notifications', 'الإشعارات'))}" class="relative w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/30 flex items-center justify-center transition-colors cursor-pointer">
+                <button type="button" id="dashboard-bell-btn" data-modal="notifications" aria-label="${esc(L('Notifications', 'الإشعارات'))}" class="relative w-10 h-10 rounded-full glass-card hover:bg-white/15 flex items-center justify-center transition-colors cursor-pointer">
                   ${icon('bell', 'w-5 h-5 text-white')}
                   ${badgeTotal > 0 ? `<span id="dashboard-bell-badge" class="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-slate-900 tabular-nums">${badgeTotal > 99 ? '99+' : badgeTotal}</span>` : ''}
                 </button>
-                <button type="button" data-nav="settings" aria-label="${esc(L('Settings', 'الإعدادات'))}" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/30 flex items-center justify-center transition-colors cursor-pointer">
+                <button type="button" data-nav="settings" aria-label="${esc(L('Settings', 'الإعدادات'))}" class="w-10 h-10 rounded-full glass-card hover:bg-white/15 flex items-center justify-center transition-colors cursor-pointer">
                   ${icon('gear', 'w-5 h-5 text-white')}
                 </button>
               </div>
@@ -7504,18 +7584,18 @@ ${oTag}/html>`;
               <p class="text-xs text-white/75 mt-0.5">${esc(gr.subtitle)}</p>
             </div>
 
-            <!-- Transparent Glass Total Profit Card (Tap to open Monthly Report) -->
-            <div data-nav="report" role="button" tabindex="0" class="rounded-2xl bg-white/10 hover:bg-white/15 backdrop-blur-md border border-white/30 p-4 mt-3.5 transition-colors cursor-pointer">
+            <!-- Total Profit Card (Tap to open Monthly Report) -->
+            <div data-nav="report" role="button" tabindex="0" class="glass-card hover:bg-white/15 rounded-2xl p-4 mt-3.5 transition-colors cursor-pointer">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-semibold text-white/85">${esc(L('Total Profit', 'إجمالي الأرباح'))}</span>
-                <button type="button" data-action="toggle-hide-balance" data-stop-prop aria-label="${esc(L('Toggle balance visibility', 'إخفاء أو إظهار الرصيد'))}" class="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-white/85 cursor-pointer">
+                <button type="button" data-action="toggle-hide-balance" data-stop-prop aria-label="${esc(L('Toggle balance visibility', 'إخفاء أو إظهار الرصيد'))}" class="w-8 h-8 rounded-full flex items-center justify-center text-white/85 cursor-pointer">
                   ${state.settings.hideBalance ? icon('eyeOff', 'w-4 h-4') : icon('eye', 'w-4 h-4')}
                 </button>
               </div>
               <div class="text-3xl font-extrabold text-[#F5D061] tabular-nums mt-1 tracking-tight">
                 ${esc(fmtRs(m.totalProfit, true))}
               </div>
-              <div class="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-white/15">
+              <div class="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-white/20">
                 <div>
                   <div class="text-[11px] text-white/75">${esc(L('This Month Income', 'دخل هذا الشهر'))}</div>
                   <div class="text-sm font-bold text-emerald-300 tabular-nums mt-0.5">${esc(fmtRs(m.monthIncome, true))}</div>
@@ -7529,32 +7609,32 @@ ${oTag}/html>`;
 
             <!-- 2 Pill Buttons -->
             <div class="grid grid-cols-2 gap-2.5 mt-4">
-              <button type="button" data-modal="add-income" class="h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/30 transition-colors cursor-pointer whitespace-nowrap">
+              <button type="button" data-modal="add-income" class="h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-950/30 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap">
                 <span>+ ${esc(L('Add Income', 'إضافة دخل'))}</span>
               </button>
-              <button type="button" data-modal="add-expense" class="h-11 rounded-full bg-white/12 hover:bg-white/20 border border-white/30 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap">
+              <button type="button" data-modal="add-expense" class="h-11 rounded-full glass-card hover:bg-white/15 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap">
                 <span>+ ${esc(L('Add Expense', 'إضافة مصروف'))}</span>
               </button>
             </div>
           </section>
 
-          <!-- 2) 3 QUICK ACTION BUTTONS IN ONE ROW (Dark Navy Transparent Glass) -->
+          <!-- 2) 3 QUICK ACTION BUTTONS IN ONE ROW -->
           <section class="grid grid-cols-3 gap-2.5">
-            <button type="button" data-quick-cust-modal="add-customer" class="glass-card rounded-2xl border border-white/30 text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] shadow-lg hover:border-cyan-400/50 transition-transform active:scale-95 cursor-pointer">
-              <span class="w-8 h-8 rounded-full bg-slate-400/25 text-slate-200 flex items-center justify-center">${icon('users', 'w-4 h-4')}</span>
+            <button type="button" data-quick-cust-modal="add-customer" class="glass-card shadow-lg hover:border-cyan-400/50 rounded-2xl text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] transition-transform active:scale-95 cursor-pointer">
+              <span class="w-8 h-8 rounded-full bg-white/10 text-sec flex items-center justify-center">${icon('users', 'w-4 h-4')}</span>
               <span class="text-[11px] font-bold leading-tight text-center">+ ${esc(L('Add Customer', 'إضافة عميل'))}</span>
             </button>
-            <button type="button" data-nav="stock" class="glass-card rounded-2xl border border-white/30 text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] shadow-lg hover:border-cyan-400/50 transition-transform active:scale-95 cursor-pointer">
+            <button type="button" data-nav="stock" class="glass-card shadow-lg hover:border-cyan-400/50 rounded-2xl text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] transition-transform active:scale-95 cursor-pointer">
               <span class="w-8 h-8 rounded-full bg-amber-500/20 text-amber-300 flex items-center justify-center">${icon('stock', 'w-4 h-4')}</span>
               <span class="text-[11px] font-bold leading-tight text-center">${esc(L('Stock', 'المخزون'))}</span>
             </button>
-            <button type="button" data-action="print-summary" class="glass-card rounded-2xl border border-white/30 text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] shadow-lg hover:border-cyan-400/50 transition-transform active:scale-95 cursor-pointer">
+            <button type="button" data-action="print-summary" class="glass-card shadow-lg hover:border-cyan-400/50 rounded-2xl text-white py-2.5 px-2 flex flex-col items-center justify-center gap-1.5 min-h-[72px] transition-transform active:scale-95 cursor-pointer">
               <span class="w-8 h-8 rounded-full bg-violet-500/20 text-violet-300 flex items-center justify-center">${icon('print', 'w-4 h-4')}</span>
               <span class="text-[11px] font-bold leading-tight text-center">${esc(L('Print', 'طباعة'))}</span>
             </button>
           </section>
 
-          <!-- 3) MODULES (THEME-MATCHED GLASSMORPHISM) -->
+          <!-- 3) MODULES -->
           <section class="modules-theme-section rounded-3xl p-3.5">
             <h2 class="text-sm font-extrabold mb-2.5 px-0.5">${esc(L('Modules', 'الأقسام'))}</h2>
             <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
@@ -7802,7 +7882,7 @@ ${oTag}/html>`;
                 const latestOrd = custOrders.length ? custOrders[custOrders.length - 1] : null;
                 const workItems = getCustomerWorkItems(c).map(trWork);
                 return `
-                  <div data-open-customer="${esc(c.id)}" class="w-full glass-card rounded-2xl p-4 text-start hover:border-cyan-400/50 transition-colors cursor-pointer space-y-2.5">
+                  <div data-open-customer="${esc(c.id)}" tabindex="0" role="button" class="w-full glass-card rounded-2xl p-4 text-start hover:border-cyan-400/50 transition-colors cursor-pointer space-y-2.5">
                     <div class="flex items-start justify-between gap-3">
                       <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-1.5">
@@ -7916,7 +7996,7 @@ ${oTag}/html>`;
                 Delivered: 'bg-violet-500/20 text-violet-300 border-violet-400/40'
               };
               return `
-                <div data-open-order="${esc(o.id)}" class="glass-card rounded-2xl p-4 space-y-2.5 hover:border-cyan-400/50 transition-colors cursor-pointer">
+                <div data-open-order="${esc(o.id)}" tabindex="0" role="button" class="glass-card rounded-2xl p-4 space-y-2.5 hover:border-cyan-400/50 transition-colors cursor-pointer">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
@@ -8124,7 +8204,7 @@ ${oTag}/html>`;
                   ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
                   : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50';
               return `
-                <div data-open-stock="${esc(s.id)}" class="glass-card rounded-2xl p-4 space-y-2.5 cursor-pointer hover:border-cyan-400/50 transition-colors ${low ? 'border-rose-500/80 bg-rose-950/35' : ''}">
+                <div data-open-stock="${esc(s.id)}" tabindex="0" role="button" class="glass-card rounded-2xl p-4 space-y-2.5 cursor-pointer hover:border-cyan-400/50 transition-colors ${low ? 'border-rose-500/80 bg-rose-950/35' : ''}">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-2">
@@ -8406,7 +8486,7 @@ ${oTag}/html>`;
                   .reduce((s, l) => s + Number(l.amount || 0), 0);
                 const netPayable = Math.max(0, Number(st.salary || 0) - monthAdvances - monthPaid);
                 return `
-                  <div data-open-staff="${esc(st.id)}" class="glass-card rounded-2xl p-4 space-y-3 hover:border-cyan-400/50 transition-colors cursor-pointer">
+                  <div data-open-staff="${esc(st.id)}" tabindex="0" role="button" class="glass-card rounded-2xl p-4 space-y-3 hover:border-cyan-400/50 transition-colors cursor-pointer">
                     <div class="flex items-start justify-between gap-2">
                       <div>
                         <div class="text-base font-bold">${esc(st.name)}</div>
@@ -10245,7 +10325,51 @@ ${oTag}/html>`;
             </div>
           </div>
 
-          <!-- 9) REMAINING SETTINGS (KYC, INVOICE, BANKS, SIGNATURE, QR, SESSION, PIN, APK, PASSWORD & TERMS) -->
+          <!-- 9) KEYBOARD MODE (APP SETTINGS) -->
+          ${(() => {
+            const kbOn = isKeyboardModeEnabled();
+            const isAutoMode = typeof state.settings?.keyboardMode !== 'boolean';
+            const quickRows = [
+              ['Tab', L('Move', 'تنقل')],
+              ['Enter', L('Select', 'اختيار')],
+              ['Esc', L('Back', 'رجوع')],
+              ['F1', L('Shortcuts', 'الاختصارات')]
+            ];
+            return `
+              <div class="glass-card rounded-3xl p-4 space-y-3 border border-amber-400/25">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <h2 class="text-sm font-extrabold">9. ${L('Keyboard Mode', 'وضع لوحة المفاتيح')}</h2>
+                    <p class="text-[11px] text-sec mt-0.5">${L('Default: OFF on Mobile, ON on Laptop / Desktop / LCD.', 'الافتراضي: متوقف على الجوال، مفعل على الكمبيوتر والشاشات.')}</p>
+                  </div>
+                  <button type="button" data-action="toggle-keyboard-mode" role="switch" aria-checked="${kbOn ? 'true' : 'false'}" class="px-3.5 h-9 rounded-full border text-xs font-extrabold flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${kbOn ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300' : 'bg-white/5 border-white/20 text-sec'}">
+                    <span class="w-2.5 h-2.5 rounded-full ${kbOn ? 'bg-emerald-400' : 'bg-slate-400'}"></span>
+                    <span>${kbOn ? L('ON', 'مفعل') : L('OFF', 'متوقف')}${isAutoMode ? ` · ${L('Auto', 'تلقائي')}` : ''}</span>
+                  </button>
+                </div>
+
+                <div class="rounded-2xl bg-white/5 border border-white/15 p-3 space-y-2">
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    ${quickRows.map(([k, lbl]) => `
+                      <div class="rounded-xl glass-card px-2.5 py-2 flex items-center justify-between gap-1.5">
+                        <kbd class="font-extrabold text-amber-300 text-[11px] whitespace-nowrap">${esc(k)}</kbd>
+                        <span class="text-sec text-[11px] font-semibold truncate">= ${esc(lbl)}</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                  <div class="text-[11px] text-sec font-semibold pt-1 border-t border-white/10">
+                    ${esc(L('1 = Customers, 2 = Stock, 3 = Staff, 4 = Committee, 5 = Mess, 6 = Diesel, 7 = Print, 8 = Profile', '1 = العملاء، 2 = المخزون، 3 = الموظفون، 4 = الجمعية، 5 = الطعام، 6 = الديزل، 7 = الطباعة، 8 = الحساب'))}
+                  </div>
+                </div>
+
+                <button type="button" data-action="show-shortcuts" class="w-full h-10 rounded-xl btn-primary-grad text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
+                  <span>⌨️ ${L('Show All Shortcuts', 'عرض جميع الاختصارات')}</span>
+                </button>
+              </div>
+            `;
+          })()}
+
+          <!-- 10) REMAINING SETTINGS (KYC, INVOICE, BANKS, SIGNATURE, QR, SESSION, PIN, APK, PASSWORD & TERMS) -->
           <!-- KYC Status -->
           <div class="glass-card rounded-3xl p-4 flex items-center justify-between gap-3">
             <div>
@@ -11415,6 +11539,296 @@ ${oTag}/html>`;
       }
     }
 
+    function captureNavSnapshot() {
+      return {
+        view: ui.view || 'home',
+        selectedCustomerId: ui.selectedCustomerId || null,
+        selectedOrderId: ui.selectedOrderId || null,
+        selectedStockId: ui.selectedStockId || null,
+        selectedStaffId: ui.selectedStaffId || null,
+        selectedSupplierId: ui.selectedSupplierId || null,
+        adminInspectUid: ui.adminInspectUid || '',
+        adminInspectSubView: ui.adminInspectSubView || 'overview',
+        adminInspectCustomerId: ui.adminInspectCustomerId || ''
+      };
+    }
+
+    function pushNavHistory() {
+      if (!Array.isArray(ui.navStack)) ui.navStack = [];
+      const snap = captureNavSnapshot();
+      const top = ui.navStack[ui.navStack.length - 1];
+      if (!top || top.view !== snap.view || top.selectedCustomerId !== snap.selectedCustomerId || top.selectedOrderId !== snap.selectedOrderId || top.selectedStockId !== snap.selectedStockId || top.selectedStaffId !== snap.selectedStaffId || top.selectedSupplierId !== snap.selectedSupplierId) {
+        ui.navStack.push(snap);
+        if (ui.navStack.length > 30) ui.navStack.shift();
+      }
+    }
+
+    function navigateTo(targetView, opts = {}) {
+      if (!state.session) return;
+      if (isAdminSession()) {
+        if (targetView === 'admin') {
+          stopAdminLiveWatcher();
+          ui.view = 'admin';
+          render();
+        }
+        return;
+      }
+      if (!isKycVerified() && targetView !== 'kyc') {
+        ui.view = 'kyc';
+        render();
+        toast(L('Home and other pages will open after KYC verification.', 'ستفتح الصفحة الرئيسية وبقية الصفحات بعد التحقق من الهوية.'), 'info');
+        return;
+      }
+      const resolved = targetView === 'work' ? 'customers' : targetView;
+      if (!opts.skipHistory && ui.view !== resolved) pushNavHistory();
+      ui.view = resolved;
+      ui.searchQuery = '';
+      if (opts.selectedCustomerId !== undefined) ui.selectedCustomerId = opts.selectedCustomerId;
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (ui.view === 'login-history') loadLoginHistory();
+      else if (ui.view === 'settings') {
+        loadActiveDeviceSummary();
+        refreshDriveBackupsList(true);
+      } else if (ui.view === 'profile') {
+        refreshDriveBackupsList(true);
+      }
+    }
+
+    function navigateBack() {
+      if (document.getElementById('modal-backdrop')) {
+        closeModal();
+        return true;
+      }
+      if (!state.session) {
+        if (ui.view === 'terms') {
+          ui.view = 'login';
+          render();
+          return true;
+        }
+        if (ui.authMode === 'signup' && ui.signupStep > 1) {
+          ui.signupStep--;
+          render();
+          return true;
+        }
+        if (ui.authMode !== 'login') {
+          ui.authMode = 'login';
+          render();
+          return true;
+        }
+        return false;
+      }
+      if (isAdminSession()) {
+        if (ui.view === 'admin-inspect') {
+          stopAdminLiveWatcher();
+          ui.view = 'admin';
+          ui.adminInspectUid = '';
+          ui.adminInspectData = null;
+          ui.adminInspectSubView = 'overview';
+          ui.adminInspectCustomerId = '';
+          render();
+          return true;
+        }
+        return false;
+      }
+      if (Array.isArray(ui.navStack) && ui.navStack.length > 0) {
+        const prev = ui.navStack.pop();
+        if (prev && prev.view) {
+          ui.view = prev.view;
+          ui.selectedCustomerId = prev.selectedCustomerId || null;
+          ui.selectedOrderId = prev.selectedOrderId || null;
+          ui.selectedStockId = prev.selectedStockId || null;
+          ui.selectedStaffId = prev.selectedStaffId || null;
+          ui.selectedSupplierId = prev.selectedSupplierId || null;
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return true;
+        }
+      }
+      const cur = ui.view || 'home';
+      if (cur === 'order-detail') {
+        ui.view = ui.selectedCustomerId ? 'customer-detail' : 'customers';
+      } else if (cur === 'customer-detail') {
+        ui.view = 'customers';
+      } else if (cur === 'stock-detail') {
+        ui.view = 'stock';
+      } else if (cur === 'staff-detail') {
+        ui.view = 'staff';
+      } else if (cur === 'supplier-detail') {
+        ui.view = 'party';
+      } else if (cur === 'login-history') {
+        ui.view = 'settings';
+      } else if (cur === 'terms') {
+        ui.view = (ui.termsReturnView && ui.termsReturnView !== 'terms') ? ui.termsReturnView : 'settings';
+      } else if (cur !== 'home' && cur !== 'kyc') {
+        ui.view = 'home';
+      } else {
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+          ae.blur();
+        }
+        return false;
+      }
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return true;
+    }
+
+    function makeInteractiveElementsFocusable(rootEl) {
+      if (!rootEl) return;
+      const sel = '[data-nav], [data-modal], [data-action], [data-open-customer], [data-open-order], [data-open-stock], [data-open-staff], [data-open-supplier], [data-open-record-detail], [data-admin-inspect], [data-set-theme], [data-set-lang], [data-set-inv-setting-lang], [data-notif-open], [data-graph-month], [data-quick-cust-modal]';
+      rootEl.querySelectorAll(sel).forEach(el => {
+        const tag = el.tagName;
+        if (tag !== 'BUTTON' && tag !== 'A' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') {
+          if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+          if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+        }
+      });
+      rootEl.querySelectorAll('label').forEach(lbl => {
+        if (lbl.querySelector('input[type="file"].hidden, input[type="file"].sr-only')) {
+          if (!lbl.hasAttribute('tabindex')) lbl.setAttribute('tabindex', '0');
+          if (!lbl.hasAttribute('role')) lbl.setAttribute('role', 'button');
+        }
+      });
+    }
+
+    function getFocusableElements(container) {
+      if (!container) return [];
+      const selector = 'button:not([disabled]), a[href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [role="button"]:not([disabled])';
+      return Array.from(container.querySelectorAll(selector)).filter(el => {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+    }
+
+    function focusFirstInteractive(container, preferInputFirst = false) {
+      const list = getFocusableElements(container).filter(el => !el.hasAttribute('data-kb-skip-autofocus'));
+      if (!list.length) return;
+      let target = null;
+      if (preferInputFirst) {
+        target = list.find(el => {
+          const tag = el.tagName;
+          return (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') && el.type !== 'checkbox' && el.type !== 'radio';
+        }) || list.find(el => !el.hasAttribute('data-close-modal')) || list[0];
+      } else {
+        target = list.find(el => !el.hasAttribute('data-close-modal')) || list[0];
+      }
+      if (target && typeof target.focus === 'function') {
+        try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+      }
+    }
+
+    function moveFocusByArrow(key) {
+      const backdrop = document.getElementById('modal-backdrop');
+      const scope = backdrop || document.getElementById('app');
+      const items = getFocusableElements(scope);
+      if (!items.length) return;
+      const cur = document.activeElement;
+      const curIdx = items.indexOf(cur);
+      if (curIdx < 0) {
+        const pick = (key === 'ArrowUp' || key === 'ArrowLeft') ? items[items.length - 1] : items[0];
+        pick.focus();
+        pick.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        return;
+      }
+      const rCur = cur.getBoundingClientRect();
+      const curCx = rCur.left + rCur.width / 2;
+      const curCy = rCur.top + rCur.height / 2;
+      const rtl = document.documentElement.getAttribute('dir') === 'rtl';
+      const dir = rtl
+        ? (key === 'ArrowLeft' ? 'ArrowRight' : key === 'ArrowRight' ? 'ArrowLeft' : key)
+        : key;
+
+      let best = null;
+      let bestScore = Infinity;
+      for (const cand of items) {
+        if (cand === cur) continue;
+        const r = cand.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const dx = cx - curCx;
+        const dy = cy - curCy;
+        let match = false;
+        let score = Infinity;
+        if (dir === 'ArrowRight' && dx > 6 && Math.abs(dy) < Math.max(48, (rCur.height + r.height) * 0.65)) {
+          match = true;
+          score = dx + Math.abs(dy) * 3;
+        } else if (dir === 'ArrowLeft' && dx < -6 && Math.abs(dy) < Math.max(48, (rCur.height + r.height) * 0.65)) {
+          match = true;
+          score = Math.abs(dx) + Math.abs(dy) * 3;
+        } else if (dir === 'ArrowDown' && dy > 6) {
+          match = true;
+          score = dy + Math.abs(dx) * 0.65;
+        } else if (dir === 'ArrowUp' && dy < -6) {
+          match = true;
+          score = Math.abs(dy) + Math.abs(dx) * 0.65;
+        }
+        if (match && score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+      if (!best) {
+        if (key === 'ArrowRight' || key === 'ArrowDown') {
+          best = items[(curIdx + 1) % items.length];
+        } else {
+          best = items[(curIdx - 1 + items.length) % items.length];
+        }
+      }
+      if (best) {
+        best.focus();
+        best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+
+    function triggerKeyboardNewEntry() {
+      const v = ui.view || 'home';
+      closeModal();
+      if (v === 'stock' || v === 'stock-detail') { openModal('add-stock'); return; }
+      if (v === 'staff' || v === 'staff-detail') { openModal('add-staff'); return; }
+      if (v === 'party' || v === 'supplier-detail') { openModal('add-supplier'); return; }
+      if (v === 'committee' || v === 'diesel' || v === 'expenses') { openModal('add-expense'); return; }
+      if (v === 'mess') { openModal('add-mess'); return; }
+      if (v === 'rent') { openModal('add-rent'); return; }
+      if (v === 'customer-detail' && ui.selectedCustomerId) { openModal('add-work', { customerId: ui.selectedCustomerId }); return; }
+      navigateTo('customers');
+      openModal('add-customer');
+    }
+
+    function triggerKeyboardPrint() {
+      const v = ui.view || 'home';
+      closeModal();
+      if (v === 'report') {
+        printMonthlyFinancialReport(ui.reportMonthKey || currentMonthKey());
+        return;
+      }
+      if ((v === 'customer-detail' || v === 'order-detail') && ui.selectedCustomerId) {
+        openModal('print-cust-bill', { customerId: ui.selectedCustomerId });
+        return;
+      }
+      openModal('print-report-preview');
+    }
+
+    function triggerKeyboardSearch() {
+      closeModal();
+      const focusSearchInput = () => {
+        const inp = document.getElementById('global-search') || document.getElementById('rec-search') || document.getElementById('admin-user-search') || document.getElementById('admin-cust-search');
+        if (inp) {
+          inp.focus();
+          inp.select?.();
+          inp.scrollIntoView({ block: 'center' });
+          return true;
+        }
+        return false;
+      };
+      if (focusSearchInput()) return;
+      navigateTo('customers');
+      requestAnimationFrame(() => focusSearchInput());
+    }
+
     function renderShell() {
       if (isAdminSession()) {
         const adminBody = ui.view === 'admin-inspect' ? renderAdminUserInspect() : renderAdminDashboard();
@@ -11509,11 +11923,54 @@ ${oTag}/html>`;
       `;
     }
 
+    function captureFocusLocator(container) {
+      const ae = document.activeElement;
+      if (!ae || !container || !container.contains(ae)) return null;
+      if (ae.id) return { id: ae.id, selStart: ae.selectionStart, selEnd: ae.selectionEnd };
+      const attrs = ['data-nav', 'data-action', 'data-modal', 'data-cust-filter', 'data-pay-filter', 'data-set-theme', 'data-set-lang', 'data-set-inv-setting-lang', 'data-notif-toggle', 'data-record-time-filter', 'data-record-cat-filter', 'data-graph-month', 'data-stock-filter-sel', 'data-order-status', 'data-rent-tab', 'data-admin-tab', 'data-admin-filter', 'data-toggle-archive', 'data-pin-digit', 'data-open-customer', 'data-open-stock', 'data-open-staff', 'data-open-order', 'data-open-supplier'];
+      for (const a of attrs) {
+        if (ae.hasAttribute && ae.hasAttribute(a)) {
+          return { attr: a, val: ae.getAttribute(a) || '', tag: ae.tagName };
+        }
+      }
+      return null;
+    }
+
+    function restoreFocusLocator(container, loc) {
+      if (!container || !loc) return;
+      let target = null;
+      if (loc.id) {
+        target = document.getElementById(loc.id);
+      } else if (loc.attr) {
+        const all = Array.from(container.querySelectorAll(`[${loc.attr}]`));
+        target = all.find(el => (el.getAttribute(loc.attr) || '') === loc.val && (!loc.tag || el.tagName === loc.tag)) || all[0];
+      }
+      if (target && typeof target.focus === 'function') {
+        try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+        if (typeof loc.selStart === 'number' && typeof target.setSelectionRange === 'function') {
+          try { target.setSelectionRange(loc.selStart, loc.selEnd ?? loc.selStart); } catch (e) {}
+        }
+      }
+    }
+
     function render() {
       applyTheme();
       checkKycAutoApprove();
       const root = document.getElementById('app');
       if (!root) return;
+      const curFocusKey = ui.urlDeviceAction
+        ? 'device-action'
+        : (ui.pendingApproval
+          ? 'pending-approval'
+          : (!state.session
+            ? (ui.view === 'terms' ? 'terms' : `auth:${ui.authMode}:${ui.signupStep}`)
+            : (((ui.appLocked || ui.pinLocked) && !isAdminSession() && (state.biometric?.enabled || (state.pinSecurity?.enabled && state.pinSecurity?.hash)))
+              ? 'pin-lock'
+              : `view:${ui.view}`)));
+      const viewChanged = ui._lastFocusKey !== curFocusKey;
+      const sameViewFocusLoc = !viewChanged ? captureFocusLocator(root) : null;
+      ui._lastFocusKey = curFocusKey;
+
       if (ui.urlDeviceAction) {
         root.innerHTML = renderDeviceActionLanding();
       } else if (ui.pendingApproval) {
@@ -11531,7 +11988,17 @@ ${oTag}/html>`;
       } else {
         root.innerHTML = renderShell();
       }
-      requestAnimationFrame(positionPillSlider);
+      makeInteractiveElementsFocusable(root);
+      if (sameViewFocusLoc && !document.getElementById('modal-backdrop') && !root.contains(document.activeElement)) {
+        restoreFocusLocator(root, sameViewFocusLoc);
+      }
+      requestAnimationFrame(() => {
+        positionPillSlider();
+        if (viewChanged && !document.getElementById('modal-backdrop') && isKeyboardModeEnabled()) {
+          const scope = root.querySelector('main') || root;
+          focusFirstInteractive(scope, !state.session);
+        }
+      });
     }
 
     // ========================
@@ -11541,11 +12008,24 @@ ${oTag}/html>`;
       stopKycCameraAll();
       const m = document.getElementById('modal-root');
       if (m) m.innerHTML = '';
+      const opener = ui._lastModalOpener;
+      ui._lastModalOpener = null;
+      requestAnimationFrame(() => {
+        if (opener && opener.isConnected && opener.offsetParent !== null) {
+          try { opener.focus({ preventScroll: true }); } catch (e) { opener.focus(); }
+        } else {
+          const mainEl = document.querySelector('#app main') || document.getElementById('app');
+          focusFirstInteractive(mainEl, false);
+        }
+      });
     }
 
     function openModal(type, extra = {}) {
       const m = document.getElementById('modal-root');
       if (!m) return;
+      if (!document.getElementById('modal-backdrop') && document.activeElement && document.activeElement !== document.body) {
+        ui._lastModalOpener = document.activeElement;
+      }
       let title = '';
       let content = '';
 
@@ -12523,11 +13003,70 @@ ${oTag}/html>`;
               <button type="button" data-close-modal class="w-full h-10 rounded-xl glass-card text-xs font-semibold cursor-pointer">${esc(L('Cancel', 'إلغاء'))}</button>
             </div>
           </div>`;
+      } else if (type === 'keyboard-shortcuts') {
+        title = L('Keyboard Shortcuts & Navigation', 'اختصارات لوحة المفاتيح');
+        const sections = [
+          {
+            heading: L('Navigation', 'التنقل'),
+            rows: [
+              ['Tab / Shift + Tab', L('Move Forward / Backward', 'التنقل للأمام / للخلف')],
+              ['↑ ↓ ← →', L('Move in Modules, Lists & Menus', 'التنقل بين القوائم والأقسام')],
+              ['Enter / Space', L('Click / Open Selected Item', 'فتح / اختيار العنصر المحدد')],
+              ['Enter (Form)', L('Next Field · Save on Last Field', 'الحقل التالي · حفظ في الحقل الأخير')],
+              ['Ctrl + Enter', L('Save / Submit Active Form', 'حفظ / إرسال النموذج الحالي')],
+              ['Esc / Ctrl+B / Alt+←', L('Close Popup or Go Back', 'إغلاق النافذة أو الرجوع للخلف')]
+            ]
+          },
+          {
+            heading: L('Screen & Action Shortcuts', 'اختصارات الشاشات والإجراءات'),
+            rows: [
+              ['Ctrl+D / Alt+D', L('Dashboard', 'لوحة التحكم')],
+              ['Ctrl + C', L('Customers (when no text selected)', 'العملاء')],
+              ['Ctrl + S', L('Stock Inventory', 'المخزون')],
+              ['Ctrl + P', L('Print / Invoice / Report', 'الطباعة / الفاتورة / التقرير')],
+              ['Ctrl + N', L('New Customer / New Entry', 'عميل جديد / إضافة قيد')],
+              ['Ctrl + I', L('Add Income', 'إضافة دخل')],
+              ['Ctrl + E', L('Add Expense', 'إضافة مصروف')],
+              ['Ctrl + F', L('Search / Find', 'بحث')],
+              ['F1', L('Show Shortcuts Help', 'عرض قائمة الاختصارات')]
+            ]
+          },
+          {
+            heading: L('Module Quick Numbers (1 – 8)', 'أرقام الأقسام السريعة (1 – 8)'),
+            rows: [
+              ['1', L('Customers', 'العملاء')],
+              ['2', L('Stock', 'المخزون')],
+              ['3', L('Staff', 'الموظفون')],
+              ['4', L('Committee', 'الجمعية')],
+              ['5', L('Mess', 'الطعام')],
+              ['6', L('Diesel', 'الديزل')],
+              ['7', L('Print / PDF Summary', 'الطباعة / التقرير')],
+              ['8', L('Profile', 'الملف الشخصي')]
+            ]
+          }
+        ];
+        content = `
+          <div class="space-y-3.5">
+            ${sections.map(sec => `
+              <div class="rounded-2xl bg-white/5 border border-white/15 p-3 space-y-2">
+                <div class="text-xs font-extrabold text-amber-300">${esc(sec.heading)}</div>
+                <div class="divide-y divide-white/10">
+                  ${sec.rows.map(([k, desc]) => `
+                    <div class="py-1.5 flex items-center justify-between gap-3 text-xs">
+                      <span class="text-white/90 font-medium">${esc(desc)}</span>
+                      <kbd class="px-2 py-0.5 rounded-lg glass-card border border-amber-400/45 text-amber-300 font-bold text-[11px] whitespace-nowrap tabular-nums">${esc(k)}</kbd>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+            <button type="button" data-close-modal class="w-full h-11 rounded-xl btn-primary-grad text-xs font-extrabold cursor-pointer">${esc(L('Close (Esc)', 'إغلاق (Esc)'))}</button>
+          </div>`;
       }
 
       m.innerHTML = `
         <div id="modal-backdrop" class="fixed inset-0 z-[2000] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div class="w-full max-w-[460px] sm:max-w-lg glass-strong rounded-t-3xl sm:rounded-3xl p-5 pb-[100px] shadow-2xl max-h-[90vh] overflow-y-auto">
+          <div class="w-full max-w-[460px] sm:max-w-lg glass-strong rounded-t-3xl sm:rounded-3xl p-5 pb-[100px] shadow-2xl max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-label="${esc(title)}">
             <div class="flex items-center justify-between mb-4">
               <h3 class="text-base font-extrabold">${esc(title)}</h3>
               <button type="button" data-close-modal aria-label="${esc(L('Close modal', 'إغلاق'))}" class="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-sm cursor-pointer">✕</button>
@@ -12536,6 +13075,8 @@ ${oTag}/html>`;
           </div>
         </div>
       `;
+      makeInteractiveElementsFocusable(m);
+      requestAnimationFrame(() => focusFirstInteractive(m, true));
     }
 
     function updateWorkCalculator() {
@@ -12854,6 +13395,7 @@ ${oTag}/html>`;
       if (quickCustModal) {
         if (!isKycVerified()) { ui.view = 'kyc'; render(); toast(L('Please complete KYC Verification first.', 'يرجى إكمال التحقق من الهوية أولاً.'), 'info'); return; }
         const mType = quickCustModal.getAttribute('data-quick-cust-modal');
+        if (ui.view !== 'customers') pushNavHistory();
         ui.view = 'customers';
         ui.searchQuery = '';
         render();
@@ -12870,7 +13412,9 @@ ${oTag}/html>`;
           toast(L('Home and other pages will open after KYC verification.', 'ستفتح الصفحة الرئيسية وبقية الصفحات بعد التحقق من الهوية.'), 'info');
           return;
         }
-        ui.view = target === 'work' ? 'customers' : target;
+        const resolved = target === 'work' ? 'customers' : target;
+        if (ui.view !== resolved) pushNavHistory();
+        ui.view = resolved;
         ui.searchQuery = '';
         render();
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -13189,7 +13733,11 @@ ${oTag}/html>`;
         }
         ui.modalWorkItems = list;
         const rootEl = document.getElementById('work-multiselect-root');
-        if (rootEl) rootEl.outerHTML = renderWorkMultiSelect(ui.modalWorkItems);
+        if (rootEl) {
+          rootEl.outerHTML = renderWorkMultiSelect(ui.modalWorkItems);
+          const nextBtn = Array.from(document.querySelectorAll('#work-multiselect-root [data-work-toggle]')).find(b => b.getAttribute('data-work-toggle') === w);
+          nextBtn?.focus({ preventScroll: true });
+        }
         return;
       }
 
@@ -13198,7 +13746,11 @@ ${oTag}/html>`;
         const w = workRemoveBtn.getAttribute('data-work-chip-remove');
         ui.modalWorkItems = (ui.modalWorkItems || []).filter(item => item !== w);
         const rootEl = document.getElementById('work-multiselect-root');
-        if (rootEl) rootEl.outerHTML = renderWorkMultiSelect(ui.modalWorkItems);
+        if (rootEl) {
+          rootEl.outerHTML = renderWorkMultiSelect(ui.modalWorkItems);
+          const fallbackFocus = document.querySelector('#work-multiselect-root [data-work-chip-remove], #work-multiselect-root [data-work-toggle]');
+          fallbackFocus?.focus({ preventScroll: true });
+        }
         return;
       }
 
@@ -13268,10 +13820,10 @@ ${oTag}/html>`;
           state.settings.theme = nextTheme;
           if (!isAdminSession()) {
             const curBg = normalizeAppBackground(state.settings.appBackground);
-            state.settings.appBackground = { ...curBg, mode: 'color', imageUrl: '' };
+            state.settings.appBackground = { ...curBg, mode: 'color', imageUrl: '', prevMode: 'color' };
           }
           saveState();
-          applyTheme();
+          applyTheme(nextTheme);
           render();
           toast(L('Theme & Background updated ✓', 'تم تحديث اللون والخلفية ✓'), 'success');
         }
@@ -13586,6 +14138,7 @@ ${oTag}/html>`;
       if (!t.closest('select, input, textarea, [data-stop-prop]')) {
         const ordOpen = t.closest('[data-open-order]');
         if (ordOpen) {
+          pushNavHistory();
           ui.selectedOrderId = ordOpen.getAttribute('data-open-order');
           ui.view = 'order-detail';
           render();
@@ -13594,6 +14147,7 @@ ${oTag}/html>`;
         }
         const stkOpen = t.closest('[data-open-stock]');
         if (stkOpen) {
+          pushNavHistory();
           ui.selectedStockId = stkOpen.getAttribute('data-open-stock');
           ui.view = 'stock-detail';
           render();
@@ -13602,6 +14156,7 @@ ${oTag}/html>`;
         }
         const stfOpen = t.closest('[data-open-staff]');
         if (stfOpen) {
+          pushNavHistory();
           ui.selectedStaffId = stfOpen.getAttribute('data-open-staff');
           ui.view = 'staff-detail';
           render();
@@ -13612,6 +14167,7 @@ ${oTag}/html>`;
 
       const custOpen = t.closest('[data-open-customer]');
       if (custOpen) {
+        pushNavHistory();
         ui.selectedCustomerId = custOpen.getAttribute('data-open-customer');
         ui.view = 'customer-detail';
         render();
@@ -13621,6 +14177,7 @@ ${oTag}/html>`;
 
       const supOpen = t.closest('[data-open-supplier]');
       if (supOpen) {
+        pushNavHistory();
         ui.selectedSupplierId = supOpen.getAttribute('data-open-supplier');
         ui.view = 'supplier-detail';
         render();
@@ -13629,6 +14186,7 @@ ${oTag}/html>`;
       }
 
       if (t.closest('[data-back-suppliers]')) {
+        pushNavHistory();
         ui.view = 'party';
         render();
         return;
@@ -13821,7 +14379,7 @@ ${oTag}/html>`;
       }
       else if (act === 'set-bg-workshop') {
         const curBg = normalizeAppBackground(state.settings?.appBackground);
-        state.settings.appBackground = { ...curBg, mode: 'workshop', imageUrl: '' };
+        state.settings.appBackground = { ...curBg, mode: 'workshop', imageUrl: '', prevMode: 'workshop' };
         saveState();
         applyTheme();
         render();
@@ -13829,7 +14387,7 @@ ${oTag}/html>`;
       }
       else if (act === 'reset-bg-default') {
         state.settings.theme = 'dark-blue';
-        state.settings.appBackground = { mode: 'workshop', imageUrl: '', fit: 'cover', blur: 14, overlay: 45 };
+        state.settings.appBackground = { mode: 'workshop', imageUrl: '', fit: 'cover', blur: 14, overlay: 45, prevMode: 'workshop' };
         saveState();
         applyTheme();
         render();
@@ -13837,12 +14395,14 @@ ${oTag}/html>`;
       }
       else if (act === 'apply-bg-preview') {
         const curBg = normalizeAppBackground(state.settings?.appBackground);
+        const prevMode = curBg.mode === 'gallery' ? (curBg.prevMode || 'color') : curBg.mode;
         state.settings.appBackground = {
           mode: 'gallery',
           imageUrl: ui.pendingBgPreview || curBg.imageUrl || '',
           fit: ui.pendingBgPreviewFit === 'contain' ? 'contain' : 'cover',
           blur: curBg.blur ?? 14,
-          overlay: curBg.overlay ?? 45
+          overlay: curBg.overlay ?? 45,
+          prevMode
         };
         ui.pendingBgPreview = '';
         closeModal();
@@ -13858,12 +14418,25 @@ ${oTag}/html>`;
         setTimeout(() => document.getElementById('app-bg-file')?.click(), 60);
       }
       else if (act === 'remove-custom-bg') {
-        state.settings.appBackground = { mode: 'workshop', imageUrl: '', fit: 'cover', blur: 14, overlay: 45 };
+        const curBg = normalizeAppBackground(state.settings?.appBackground);
+        const restoreColorMode = curBg.prevMode === 'color' || (state.settings?.theme && state.settings.theme !== 'dark-blue');
+        state.settings.appBackground = {
+          mode: restoreColorMode ? 'color' : 'workshop',
+          imageUrl: '',
+          fit: 'cover',
+          blur: curBg.blur ?? 14,
+          overlay: curBg.overlay ?? 45
+        };
         saveState();
         applyTheme();
         render();
         flushCloudSync();
-        toast(L('Custom background removed — Default Workshop Photo active', 'تمت إزالة الخلفية — الخلفية الافتراضية مفعلة'), 'info');
+        toast(
+          restoreColorMode
+            ? L('Wallpaper removed — Theme color active ✓', 'تمت إزالة الخلفية — تم تفعيل لون السمة ✓')
+            : L('Custom background removed — Default Workshop Photo active', 'تمت إزالة الخلفية — الخلفية الافتراضية مفعلة'),
+          'info'
+        );
       }
       else if (act === 'admin-retry-inspect') {
         if (ui.adminInspectUid) {
@@ -13882,6 +14455,16 @@ ${oTag}/html>`;
         if (pendingDriveAction?.fileId) await executeGoogleDriveRestore(pendingDriveAction.fileId);
       }
       else if (act === 'toggle-hide-balance') { state.settings.hideBalance = !state.settings.hideBalance; saveState(); render(); }
+      else if (act === 'show-shortcuts') { openModal('keyboard-shortcuts'); }
+      else if (act === 'toggle-keyboard-mode') {
+        const nextVal = !isKeyboardModeEnabled();
+        if (!state.settings) state.settings = {};
+        state.settings.keyboardMode = nextVal;
+        saveState();
+        syncKeyboardModeBodyClass();
+        render();
+        toast(nextVal ? L('Keyboard Mode: ON ✓', 'وضع لوحة المفاتيح: مفعل ✓') : L('Keyboard Mode: OFF', 'وضع لوحة المفاتيح: متوقف'), nextVal ? 'success' : 'info');
+      }
       else if (act === 'print-summary') { openModal('print-report-preview'); }
       else if (act === 'print-report-now') { closeModal(); await printWorkshopSummaryWithFallback(); }
       else if (act === 'print-monthly-report') { await printMonthlyFinancialReport(ui.reportMonthKey || currentMonthKey()); }
@@ -15644,29 +16227,274 @@ ${oTag}/html>`;
       }
     });
 
-    // Multi-Digit Box Handlers (OTP 6 boxes & PIN 4 boxes)
+    // Pointer / Mouse vs Keyboard Mode Detection
+    document.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse' || ev.pointerType === 'touch') {
+        document.body.classList.remove('keyboard-nav-active');
+      }
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      syncKeyboardModeBodyClass();
+    }, { passive: true });
+
+    if (isKeyboardModeEnabled()) {
+      document.body.classList.add('keyboard-nav-active');
+    }
+    syncKeyboardModeBodyClass();
+
+    // Complete 100% Keyboard Operability + Shortcuts + Form Enter Flow + Digit Box Handlers
     document.addEventListener('keydown', (e) => {
       const t = e.target;
-      if (!t || !t.hasAttribute || !t.hasAttribute('data-digit-group')) return;
-      const group = t.getAttribute('data-digit-group');
-      const idx = Number(t.getAttribute('data-digit-index') || 0);
-      const boxes = Array.from(document.querySelectorAll(`[data-digit-group="${group}"]`));
-      if (e.key === 'Backspace') {
-        if (!t.value && idx > 0) {
+      const key = String(e.key || '');
+      const k = key.toLowerCase();
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const backdrop = document.getElementById('modal-backdrop');
+
+      // Multi-Digit Box Handlers (OTP 6 boxes & PIN 4 boxes — always active for auth/PIN inputs)
+      if (t && t.hasAttribute && t.hasAttribute('data-digit-group')) {
+        const group = t.getAttribute('data-digit-group');
+        const idx = Number(t.getAttribute('data-digit-index') || 0);
+        const boxes = Array.from(document.querySelectorAll(`[data-digit-group="${group}"]`));
+        if (key === 'Backspace') {
+          if (!t.value && idx > 0) {
+            e.preventDefault();
+            const prev = boxes[idx - 1];
+            prev.value = '';
+            prev.classList.remove('filled');
+            prev.focus();
+          } else {
+            setTimeout(() => t.classList.toggle('filled', Boolean(t.value)), 0);
+          }
+          return;
+        } else if (key === 'ArrowLeft' && idx > 0) {
           e.preventDefault();
-          const prev = boxes[idx - 1];
-          prev.value = '';
-          prev.classList.remove('filled');
-          prev.focus();
-        } else {
-          setTimeout(() => t.classList.toggle('filled', Boolean(t.value)), 0);
+          boxes[idx - 1].focus();
+          return;
+        } else if (key === 'ArrowRight' && idx < boxes.length - 1) {
+          e.preventDefault();
+          boxes[idx + 1].focus();
+          return;
         }
-      } else if (e.key === 'ArrowLeft' && idx > 0) {
+      }
+
+      if (!isKeyboardModeEnabled()) {
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        document.body.classList.add('keyboard-nav-active');
+      }
+
+      // 1) F1 -> Keyboard Shortcuts Help
+      if (key === 'F1') {
         e.preventDefault();
-        boxes[idx - 1].focus();
-      } else if (e.key === 'ArrowRight' && idx < boxes.length - 1) {
+        openModal('keyboard-shortcuts');
+        return;
+      }
+
+      // 2) Esc -> Close Modal / Back
+      if (key === 'Escape') {
         e.preventDefault();
-        boxes[idx + 1].focus();
+        navigateBack();
+        return;
+      }
+
+      // 3) Alt + Left Arrow -> Back
+      if (e.altKey && !e.ctrlKey && !e.metaKey && key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateBack();
+        return;
+      }
+
+      // 4) Modal Focus Trap on Tab / Shift + Tab
+      if (key === 'Tab' && backdrop) {
+        const focusables = getFocusableElements(backdrop);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !backdrop.contains(document.activeElement))) {
+            e.preventDefault();
+            last.focus();
+            return;
+          }
+          if (!e.shiftKey && (document.activeElement === last || !backdrop.contains(document.activeElement))) {
+            e.preventDefault();
+            first.focus();
+            return;
+          }
+        }
+      }
+
+      // 5) Ctrl + Enter -> Save / Submit Active Form or Confirm Modal
+      if (ctrl && key === 'Enter') {
+        e.preventDefault();
+        const activeForm = (t && t.closest && t.closest('form'))
+          || backdrop?.querySelector('form')
+          || document.querySelector('#app main form');
+        if (activeForm) {
+          if (typeof activeForm.requestSubmit === 'function') activeForm.requestSubmit();
+          else activeForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          return;
+        }
+        const primaryModalBtn = backdrop?.querySelector('[data-action="apply-bg-preview"], [data-action="confirm-drive-backup"], [data-action="confirm-drive-restore"], [data-action="confirm-admin-delete"], [data-action="print-report-now"], [data-action="start-apk-download"]');
+        if (primaryModalBtn) {
+          primaryModalBtn.click();
+          return;
+        }
+      }
+
+      // 6) Screen & Action Shortcuts (Ctrl / Alt+D)
+      if ((ctrl && k === 'd') || (e.altKey && !e.ctrlKey && !e.metaKey && k === 'd')) {
+        if (state.session && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          closeModal();
+          navigateTo('home');
+        }
+        return;
+      }
+      if (ctrl && k === 'c') {
+        const selText = window.getSelection ? String(window.getSelection()) : '';
+        if (!selText && state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          closeModal();
+          navigateTo('customers');
+          return;
+        }
+      }
+      if (ctrl && k === 's') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          closeModal();
+          navigateTo('stock');
+        }
+        return;
+      }
+      if (ctrl && k === 'p') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          triggerKeyboardPrint();
+        }
+        return;
+      }
+      if (ctrl && k === 'n') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          triggerKeyboardNewEntry();
+        }
+        return;
+      }
+      if (ctrl && k === 'i') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          closeModal();
+          openModal('add-income');
+        }
+        return;
+      }
+      if (ctrl && k === 'e') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          closeModal();
+          openModal('add-expense');
+        }
+        return;
+      }
+      if (ctrl && k === 'f') {
+        if (state.session && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          triggerKeyboardSearch();
+        }
+        return;
+      }
+      if (ctrl && k === 'b') {
+        e.preventDefault();
+        navigateBack();
+        return;
+      }
+
+      // 8) Enter / Space on Interactive Non-Button Elements (cards, upload labels, custom role="button")
+      if ((key === 'Enter' || key === ' ') && t) {
+        const tag = t.tagName;
+        if (tag !== 'BUTTON' && tag !== 'A' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !t.isContentEditable) {
+          if (t.matches('[tabindex]:not([tabindex="-1"]), [role="button"], label')) {
+            e.preventDefault();
+            if (tag === 'LABEL') {
+              const inner = t.querySelector('input[type="file"], input[type="checkbox"], input[type="radio"]');
+              if (inner) inner.click();
+              else t.click();
+            } else {
+              t.click();
+            }
+            return;
+          }
+        }
+      }
+
+      // 9) Form Enter Navigation: Move to Next Field -> Submit/Save on Last Field
+      if (key === 'Enter' && !ctrl && !e.altKey && !e.shiftKey && t && (t.tagName === 'INPUT' || t.tagName === 'SELECT')) {
+        const inpType = String(t.type || '').toLowerCase();
+        if (!['submit', 'button', 'reset'].includes(inpType)) {
+          const form = t.closest('form');
+          if (form) {
+            const fields = Array.from(form.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([disabled]), select:not([disabled]), textarea:not([disabled])')).filter(el => {
+              if (el.disabled) return false;
+              const st = getComputedStyle(el);
+              if (st.display === 'none' || st.visibility === 'hidden') return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            });
+            const fIdx = fields.indexOf(t);
+            if (fIdx >= 0) {
+              e.preventDefault();
+              if (fIdx < fields.length - 1) {
+                const nextField = fields[fIdx + 1];
+                nextField.focus();
+                if (nextField.tagName === 'INPUT' && typeof nextField.select === 'function' && !['date', 'time', 'month', 'checkbox', 'radio', 'range'].includes(nextField.type)) {
+                  try { nextField.select(); } catch (err) {}
+                }
+              } else {
+                if (typeof form.requestSubmit === 'function') form.requestSubmit();
+                else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+              }
+              return;
+            }
+          }
+        }
+      }
+
+      // 10) Number Shortcuts (1-8) for Modules when outside Inputs/Modals
+      const isEditingText = t && (
+        (t.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio'].includes(String(t.type || '').toLowerCase())) ||
+        t.tagName === 'TEXTAREA' ||
+        t.tagName === 'SELECT' ||
+        t.isContentEditable
+      );
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !backdrop && !isEditingText && /^[1-8]$/.test(key)) {
+        if (state.session && !isAdminSession() && isKycVerified() && !ui.pinLocked && !ui.appLocked) {
+          e.preventDefault();
+          const numMap = {
+            '1': () => navigateTo('customers'),
+            '2': () => navigateTo('stock'),
+            '3': () => navigateTo('staff'),
+            '4': () => navigateTo('committee'),
+            '5': () => navigateTo('mess'),
+            '6': () => navigateTo('diesel'),
+            '7': () => openModal('print-report-preview'),
+            '8': () => navigateTo('profile')
+          };
+          numMap[key]?.();
+          return;
+        }
+      }
+
+      // 11) Arrow Keys (Up/Down/Left/Right) Navigation in Modules, Menus, Lists, Grids & Navbar
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) {
+        const allowSearchJump = t && t.tagName === 'INPUT' && String(t.type || '').toLowerCase() === 'search' && key === 'ArrowDown';
+        if (allowSearchJump || !isEditingText) {
+          e.preventDefault();
+          moveFocusByArrow(key);
+        }
       }
     });
 
