@@ -27,13 +27,17 @@ import {
   setDoc,
   collection,
   getDocs,
+  getDocsFromServer,
   updateDoc,
   onSnapshot,
   Bytes,
   query,
   orderBy,
   limit,
-  type Firestore
+  type DocumentData,
+  type DocumentReference,
+  type Firestore,
+  type Query
 } from 'firebase/firestore';
 import appletFirebaseConfig from '../firebase-applet-config.json';
 
@@ -63,10 +67,7 @@ export const firebaseConfig = {
     ? { firestoreDatabaseId: envMeta.VITE_FIREBASE_DATABASE_ID.trim() || '(default)' }
     : envProjectId && envProjectId !== appletFirebaseConfig.projectId
       ? { firestoreDatabaseId: '(default)' }
-      : {}),
-  ...(envMeta.VITE_GOOGLE_OAUTH_CLIENT_ID
-    ? { oAuthClientId: envMeta.VITE_GOOGLE_OAUTH_CLIENT_ID.trim() }
-    : {})
+      : {})
 };
 
 export const ADMIN_EMAIL = 'haroonirfan086@gmail.com';
@@ -113,7 +114,7 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager()
       }),
-      experimentalForceLongPolling: true
+      experimentalAutoDetectLongPolling: true
     },
     firebaseConfig.firestoreDatabaseId
   );
@@ -122,7 +123,7 @@ try {
     dbInstance = initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true
+        experimentalAutoDetectLongPolling: true
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -168,12 +169,33 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let authPopupInFlight = false;
+let redirectResultPromise: Promise<{ user: User; isNewUser: boolean } | null> | null = null;
+
+export function isAuthPopupInFlight(): boolean {
+  return authPopupInFlight;
+}
+
+export async function withAuthPopupLock<T>(task: () => Promise<T>): Promise<T> {
+  if (authPopupInFlight) {
+    const busyErr = new Error('Google sign-in popup is already open. Please complete or close the existing popup.');
+    (busyErr as Error & { code?: string }).code = 'auth/cancelled-popup-request';
+    throw busyErr;
+  }
+  authPopupInFlight = true;
+  try {
+    return await task();
+  } finally {
+    authPopupInFlight = false;
+  }
+}
+
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
   try {
-    await getDoc(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error || '');
@@ -516,6 +538,8 @@ export interface CloudUserBundle {
   vaultData: Record<string, unknown>;
   hasCloudData: boolean;
   latestBackup: Record<string, unknown> | null;
+  fallbackBackupData?: Record<string, unknown> | null;
+  fallbackBackupSource?: string;
 }
 
 export interface AdminUserInspection {
@@ -755,40 +779,50 @@ export const dkCloud = {
   },
 
   async signInWithGoogle() {
-    const provider = new GoogleAuthProvider();
-    provider.addScope('https://www.googleapis.com/auth/drive.file');
-    provider.addScope('openid');
-    provider.addScope('email');
-    provider.addScope('profile');
-    provider.setCustomParameters({ prompt: 'select_account' });
-    try {
-      const result = await signInWithPopup(auth, provider);
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      const accessToken = cred?.accessToken || '';
-      const isNewUser = await this._ensureGoogleUserRecords(result.user);
-      return { user: result.user, accessToken, isNewUser };
-    } catch (err: unknown) {
-      const code = String((err as { code?: string })?.code || '');
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-        await signInWithRedirect(auth, provider);
-        return { user: null, accessToken: '', isNewUser: false, redirected: true };
-      }
-      throw err;
+    await this.consumeGoogleRedirectResult().catch(() => null);
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady().catch(() => {});
     }
+    return withAuthPopupLock(async () => {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        const result = await signInWithPopup(auth, provider);
+        const isNewUser = await this._ensureGoogleUserRecords(result.user);
+        return { user: result.user, isNewUser };
+      } catch (err: unknown) {
+        const code = String((err as { code?: string })?.code || '');
+        const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+        if (!inIframe && (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')) {
+          await signInWithRedirect(auth, provider);
+          return { user: null, isNewUser: false, redirected: true };
+        }
+        if (code === 'auth/popup-blocked') {
+          throw new Error('Popup was blocked by your browser. Please allow popups for this site and try again.');
+        }
+        throw err;
+      }
+    });
   },
 
   async consumeGoogleRedirectResult() {
-    try {
-      const result = await getRedirectResult(auth);
-      if (!result || !result.user) return null;
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      const accessToken = cred?.accessToken || '';
-      const isNewUser = await this._ensureGoogleUserRecords(result.user);
-      return { user: result.user, accessToken, isNewUser };
-    } catch (err) {
-      console.warn('Google redirect result warning:', err);
-      return null;
+    if (!redirectResultPromise) {
+      redirectResultPromise = (async () => {
+        try {
+          if (typeof auth.authStateReady === 'function') {
+            await auth.authStateReady().catch(() => {});
+          }
+          const result = await getRedirectResult(auth);
+          if (!result || !result.user) return null;
+          const isNewUser = await this._ensureGoogleUserRecords(result.user);
+          return { user: result.user, isNewUser };
+        } catch (err) {
+          console.warn('Google redirect result warning:', err);
+          return null;
+        }
+      })();
     }
+    return redirectResultPromise;
   },
 
   async _ensureGoogleUserRecords(fbUser: User): Promise<boolean> {
@@ -882,8 +916,41 @@ export const dkCloud = {
     await sendPasswordResetEmail(auth, clean);
   },
 
+  async _getDocServerFirst(docRef: DocumentReference<DocumentData, DocumentData>) {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!isOffline) {
+      try {
+        return await getDocFromServer(docRef);
+      } catch (err) {
+        const code = String((err as { code?: string })?.code || '');
+        if (code === 'permission-denied') throw err;
+      }
+    }
+    return getDoc(docRef);
+  },
+
+  async _getDocsServerFirst(qRef: Query<DocumentData, DocumentData>) {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!isOffline) {
+      try {
+        return await getDocsFromServer(qRef);
+      } catch (err) {
+        const code = String((err as { code?: string })?.code || '');
+        if (code === 'permission-denied') throw err;
+      }
+    }
+    return getDocs(qRef);
+  },
+
   async loadUserBundle(uid: string): Promise<CloudUserBundle> {
-    const emptyBundle: CloudUserBundle = { profile: null, vaultData: {}, hasCloudData: false, latestBackup: null };
+    const emptyBundle: CloudUserBundle = {
+      profile: null,
+      vaultData: {},
+      hasCloudData: false,
+      latestBackup: null,
+      fallbackBackupData: null,
+      fallbackBackupSource: ''
+    };
     if (!auth.currentUser || auth.currentUser.uid !== uid) {
       return emptyBundle;
     }
@@ -901,7 +968,7 @@ export const dkCloud = {
     const userPath = `users/${uid}`;
     let profile: Record<string, unknown> | null = null;
     try {
-      const snap = await getDoc(doc(db, 'users', uid));
+      const snap = await this._getDocServerFirst(doc(db, 'users', uid));
       if (snap.exists()) profile = snap.data();
     } catch (err) {
       if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyBundle;
@@ -923,7 +990,7 @@ export const dkCloud = {
       }
       const shardPath = `users/${uid}/vault/${shardId}`;
       try {
-        const snap = await getDoc(doc(db, 'users', uid, 'vault', shardId));
+        const snap = await this._getDocServerFirst(doc(db, 'users', uid, 'vault', shardId));
         if (snap.exists()) {
           const d = snap.data();
           if (typeof d.payloadJson === 'string' && d.payloadJson.length >= 2) {
@@ -948,19 +1015,63 @@ export const dkCloud = {
     }
 
     let latestBackup: Record<string, unknown> | null = null;
+    let fallbackBackupData: Record<string, unknown> | null = null;
+    let fallbackBackupSource = '';
     const backupsPath = `users/${uid}/backups`;
     try {
-      const q = query(collection(db, 'users', uid, 'backups'), orderBy('createdAt', 'desc'), limit(1));
-      const snaps = await getDocs(q);
+      const q = query(collection(db, 'users', uid, 'backups'), orderBy('createdAt', 'desc'), limit(5));
+      const snaps = await this._getDocsServerFirst(q);
       if (!snaps.empty) {
         latestBackup = snaps.docs[0].data();
+        for (const s of snaps.docs) {
+          const row = s.data();
+          const rawJson = String(row?.payloadJson || '');
+          if (rawJson.length > 2) {
+            try {
+              const parsed = JSON.parse(rawJson);
+              const inner = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed) as Record<string, unknown>;
+              if (inner && countWorkshopRecords(inner) > 0) {
+                fallbackBackupData = inner;
+                fallbackBackupSource = String(row.label || row.dateKey || 'Firestore Backup');
+                break;
+              }
+            } catch { /* ignore malformed snapshot */ }
+          }
+        }
       }
     } catch (err) {
       // Backup metadata query is optional fallback; never crash hydration on transient auth/network errors
       console.warn('loadUserBundle backups list skipped:', backupsPath, (err as { code?: string })?.code || err);
     }
 
-    return { profile, vaultData, hasCloudData, latestBackup };
+    // Extra safety net: if vault & user backups both lack records, check owner's adminBackups/{uid}
+    if (countWorkshopRecords(vaultData) === 0 && !fallbackBackupData) {
+      try {
+        const abSnap = await this._getDocServerFirst(doc(db, 'adminBackups', uid));
+        if (abSnap.exists()) {
+          const ab = abSnap.data();
+          const cand = String(ab.lastGoodBackupJson || ab.allUserDataJson || '');
+          if (cand.length > 2) {
+            const parsed = JSON.parse(cand);
+            if (parsed && typeof parsed === 'object' && countWorkshopRecords(parsed as Record<string, unknown>) > 0) {
+              fallbackBackupData = parsed as Record<string, unknown>;
+              fallbackBackupSource = 'Firestore Auto Snapshot';
+            }
+          }
+        }
+      } catch {
+        /* non-fatal fallback */
+      }
+    }
+
+    return {
+      profile,
+      vaultData,
+      hasCloudData: hasCloudData || Boolean(fallbackBackupData),
+      latestBackup,
+      fallbackBackupData,
+      fallbackBackupSource
+    };
   },
 
   async saveUserVault(
@@ -1387,9 +1498,19 @@ export const dkCloud = {
     }
     const backupsPath = `users/${uid}/backups`;
     try {
-      const q = query(collection(db, 'users', uid, 'backups'), orderBy('createdAt', 'desc'), limit(1));
-      const snaps = await getDocs(q);
+      const q = query(collection(db, 'users', uid, 'backups'), orderBy('createdAt', 'desc'), limit(5));
+      const snaps = await this._getDocsServerFirst(q);
       if (snaps.empty) return null;
+      for (const snapDoc of snaps.docs) {
+        const d = snapDoc.data();
+        try {
+          const payload = JSON.parse(String(d.payloadJson || '{}'));
+          const inner = (payload?.data && typeof payload.data === 'object' ? payload.data : payload) as Record<string, unknown>;
+          if (inner && countWorkshopRecords(inner) > 0) {
+            return { payload, label: String(d.label || d.dateKey || ''), createdAt: Number(d.createdAt || 0) };
+          }
+        } catch { /* try next backup doc */ }
+      }
       const d = snaps.docs[0].data();
       const payload = JSON.parse(String(d.payloadJson || '{}'));
       return { payload, label: String(d.label || d.dateKey || ''), createdAt: Number(d.createdAt || 0) };
@@ -1397,6 +1518,59 @@ export const dkCloud = {
       if (!auth.currentUser || auth.currentUser.uid !== uid) return null;
       handleFirestoreError(err, OperationType.LIST, backupsPath);
     }
+  },
+
+  async restoreUserDataFromFirestore(uid: string): Promise<{
+    data: Record<string, unknown>;
+    sourceLabel: string;
+    recordCount: number;
+    restoredAt: number;
+  } | null> {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      return null;
+    }
+    const bundle = await this.loadUserBundle(uid);
+    const vaultCount = countWorkshopRecords(bundle.vaultData);
+    const snap = await this.restoreLatestBackup(uid).catch(() => null);
+    const snapInner = snap?.payload
+      ? ((snap.payload.data && typeof snap.payload.data === 'object' ? snap.payload.data : snap.payload) as Record<string, unknown>)
+      : null;
+    const snapCount = snapInner ? countWorkshopRecords(snapInner) : 0;
+    const fallbackData = bundle.fallbackBackupData || null;
+    const fallbackCount = fallbackData ? countWorkshopRecords(fallbackData) : 0;
+
+    let chosen: Record<string, unknown> | null = null;
+    let sourceLabel = 'Firestore Cloud';
+    let restoredAt = Number(bundle.profile?.lastSyncAt || Date.now());
+
+    if (vaultCount > 0) {
+      chosen = bundle.vaultData;
+      sourceLabel = 'Firestore Live Vault';
+    } else if (snapInner && snapCount > 0) {
+      chosen = { ...bundle.vaultData, ...snapInner };
+      sourceLabel = snap?.label ? `Firestore Backup (${snap.label})` : 'Firestore Backup';
+      restoredAt = Number(snap?.createdAt || restoredAt);
+    } else if (fallbackData && fallbackCount > 0) {
+      chosen = { ...bundle.vaultData, ...fallbackData };
+      sourceLabel = bundle.fallbackBackupSource || 'Firestore Cloud Backup';
+    } else if (bundle.hasCloudData) {
+      chosen = bundle.vaultData;
+      sourceLabel = 'Firestore Cloud Profile';
+    }
+
+    if (!chosen) return null;
+    if (!chosen.kyc && bundle.vaultData.kyc) {
+      chosen.kyc = bundle.vaultData.kyc;
+    }
+    if (!chosen.settings && bundle.vaultData.settings) {
+      chosen.settings = bundle.vaultData.settings;
+    }
+    return {
+      data: chosen,
+      sourceLabel,
+      recordCount: countWorkshopRecords(chosen),
+      restoredAt
+    };
   },
 
   // ---------------- SINGLE DEVICE BINDING, APPROVAL & LOGIN HISTORY ----------------

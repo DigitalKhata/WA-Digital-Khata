@@ -1,6 +1,5 @@
 import './index.css';
 import { dkCloud } from './firebase';
-import { dkDrive } from './driveBackup';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { registerSW } from 'virtual:pwa-register';
@@ -20,7 +19,6 @@ interface DkPwaController {
 declare global {
   interface Window {
     __DK_CLOUD__?: typeof dkCloud;
-    __DK_DRIVE__?: typeof dkDrive;
     __DK_INVOICE_LIBS__?: {
       jsPDF: typeof jsPDF;
       QRCode: typeof QRCode;
@@ -29,14 +27,25 @@ declare global {
   }
 }
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (registration) {
-      registration.update().catch(() => {});
+if (import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        registration.update().catch(() => {});
+      }
+    },
+  });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    for (const reg of regs) {
+      const scriptUrl = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
+      if (scriptUrl.includes('dev-sw.js') || scriptUrl.includes('sw.js')) {
+        reg.unregister().catch(() => {});
+      }
     }
-  },
-});
+  }).catch(() => {});
+}
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 const isStandaloneMode =
@@ -80,7 +89,6 @@ window.addEventListener('appinstalled', () => {
 });
 
 window.__DK_CLOUD__ = dkCloud;
-window.__DK_DRIVE__ = dkDrive;
 window.__DK_INVOICE_LIBS__ = { jsPDF, QRCode };
 void dkCloud.testConnection();
 window.dispatchEvent(new CustomEvent('dk-cloud-ready'));

@@ -1447,6 +1447,7 @@
       pendingBgPreviewFit: 'cover',
       driveBackups: [],
       driveBackupsLoading: false,
+      driveConnecting: false,
       lastBackgroundedAt: 0,
       navStack: [],
       _lastFocusKey: '',
@@ -3402,7 +3403,10 @@
       return formatDateTime(iso, tm);
     }
 
+    let googleSignInInFlight = false;
+
     async function handleGoogleOneClickSignIn() {
+      if (googleSignInInFlight || ui.loginPending) return;
       const termsEl = document.getElementById('login-terms-agree');
       if (termsEl && !termsEl.checked) {
         toast('Please tick "I agree to Terms & Privacy Policy" first.', 'error');
@@ -3418,10 +3422,13 @@
         toast(L('Internet connection is required to sign in with Google.', 'الاتصال بالإنترنت مطلوب لتسجيل الدخول عبر Google.'), 'error');
         return;
       }
+      googleSignInInFlight = true;
       manualAuthFlow = true;
       ui.loginPending = true;
       ui.loginRetry = null;
-      ui.loginStageText = L('Signing in with Google & connecting Drive...', 'جاري تسجيل الدخول بحساب Google وربط Drive...');
+      ui.loginStageText = drive
+        ? L('Signing in with Google & connecting Drive...', 'جاري تسجيل الدخول بحساب Google وربط Drive...')
+        : L('Signing in with Google...', 'جاري تسجيل الدخول بحساب Google...');
       render();
       try {
         const res = await cloud.signInWithGoogle();
@@ -3459,7 +3466,7 @@
           refreshDriveBackupsList();
         }
         toast(L(`Welcome, ${state.session?.name || 'User'} ✓`, `أهلاً بك، ${state.session?.name || 'User'} ✓`), 'success');
-        if (!res.accessToken) {
+        if (drive && !res.accessToken) {
           setTimeout(() => {
             toast(L('Google Drive permission was not granted. Open Profile to connect Drive again.', 'لم يتم منح صلاحية Google Drive. افتح الملف الشخصي لربط Drive مجدداً.'), 'error', { category: 'system', targetView: 'profile' });
           }, 900);
@@ -3478,6 +3485,7 @@
         }
         render();
       } finally {
+        googleSignInInFlight = false;
         manualAuthFlow = false;
       }
     }
@@ -3523,29 +3531,32 @@
     }
 
     async function connectGoogleDriveAccount() {
+      if (ui.driveConnecting) return;
       const cloud = getCloud();
       const firebaseConfig = cloud?.firebaseConfig || {};
-      console.log(window.location.hostname);
-      console.log(firebaseConfig.projectId);
       const drive = getDrive();
       if (!drive) { toast(L('Google Drive module is loading, try again shortly.', 'جاري تحميل Google Drive، حاول بعد قليل.'), 'error'); return; }
       if (!navigator.onLine) { toast(L('Internet is required to connect Google Drive.', 'الإنترنت مطلوب لربط Google Drive.'), 'error'); return; }
+      ui.driveConnecting = true;
+      render();
       try {
         toast(L('Opening Google sign-in popup...', 'جاري فتح نافذة تسجيل الدخول بحساب Google...'), 'info');
         const res = await drive.connectGoogleDrive();
-        render();
         await refreshDriveBackupsList(true);
         toast(L(`Google Drive connected (${res.user.email || 'Google'}) ✓`, `تم ربط Google Drive (${res.user.email || 'Google'}) ✓`), 'success');
       } catch (err) {
         const msg = String(err?.message || err || '');
         const code = String(err?.code || '');
-        if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
           toast(L('Google Sign-In cancelled.', 'تم إلغاء تسجيل الدخول بحساب Google.'), 'info');
         } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
           toast(`Domain ${window.location.hostname} is not authorized on active Firebase project "${firebaseConfig.projectId || 'unknown'}".`, 'error');
         } else {
           toast(L('Google Drive connect error: ', 'خطأ في ربط Google Drive: ') + msg, 'error');
         }
+      } finally {
+        ui.driveConnecting = false;
+        render();
       }
     }
 
@@ -6977,7 +6988,7 @@ ${oTag}/html>`;
             <div class="h-px flex-1 bg-white/15"></div>
           </div>
 
-          <button type="button" data-action="google-signin" class="gsi-material-button" aria-label="${esc(L('Sign in with Google', 'تسجيل الدخول عبر Google'))}">
+          <button type="button" data-action="google-signin" ${ui.loginPending ? 'disabled' : ''} class="gsi-material-button disabled:opacity-60 disabled:pointer-events-none" aria-label="${esc(L('Sign in with Google', 'تسجيل الدخول عبر Google'))}">
             <div class="gsi-material-button-state"></div>
             <div class="gsi-material-button-content-wrapper">
               <div class="gsi-material-button-icon">
@@ -9723,9 +9734,10 @@ ${oTag}/html>`;
 
     function renderGoogleDriveCard() {
       const drive = getDrive();
-      const connected = Boolean(drive && drive.isConnected());
-      const scopeIssue = Boolean(drive && typeof drive.hasDriveScopeIssue === 'function' && drive.hasDriveScopeIssue());
-      const gUser = drive ? drive.getUser() : null;
+      if (!drive) return '';
+      const connected = Boolean(drive.isConnected());
+      const scopeIssue = Boolean(typeof drive.hasDriveScopeIssue === 'function' && drive.hasDriveScopeIssue());
+      const gUser = drive.getUser();
       const backups = Array.isArray(ui.driveBackups) ? ui.driveBackups : [];
       const autoOn = state.settings?.driveAutoBackup !== false;
       const displayEmail = gUser?.email || gUser?.name || state.session?.email || L('Google Account', 'حساب جوجل');
@@ -9747,7 +9759,7 @@ ${oTag}/html>`;
           ${scopeIssue ? `
             <div class="rounded-2xl bg-amber-500/15 border border-amber-400/45 p-3 space-y-2 text-xs">
               <div class="font-bold text-amber-200">⚠ ${L('Google Drive permission is missing or expired.', 'صلاحية Google Drive مفقودة أو منتهية.')}</div>
-              <button type="button" data-action="drive-connect" class="w-full h-9 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer">${L('Connect Drive Again', 'إعادة ربط Google Drive')}</button>
+              <button type="button" data-action="drive-connect" ${ui.driveConnecting ? 'disabled' : ''} class="w-full h-9 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer disabled:opacity-60 disabled:pointer-events-none">${ui.driveConnecting ? L('Connecting...', 'جاري الربط...') : L('Connect Drive Again', 'إعادة ربط Google Drive')}</button>
             </div>
           ` : ''}
 
@@ -9789,7 +9801,7 @@ ${oTag}/html>`;
             </div>
             <button type="button" data-action="drive-disconnect" class="w-full h-9 rounded-xl glass-card text-[11px] font-semibold text-sec hover:text-amber-300 cursor-pointer">${L('Disconnect Google Drive', 'فصل Google Drive')}</button>
           ` : `
-            <button type="button" data-action="drive-connect" class="gsi-material-button" aria-label="Sign in with Google">
+            <button type="button" data-action="drive-connect" ${ui.driveConnecting ? 'disabled' : ''} class="gsi-material-button disabled:opacity-60 disabled:pointer-events-none" aria-label="Sign in with Google">
               <div class="gsi-material-button-state"></div>
               <div class="gsi-material-button-content-wrapper">
                 <div class="gsi-material-button-icon">

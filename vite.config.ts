@@ -92,7 +92,8 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // Dev server disables HMR (server.ts hmr: false / DISABLE_HMR=true), so VitePWA's dev HMR SW injector crashes on undefined transport.send
+          enabled: false,
           type: 'module',
         },
       }),
