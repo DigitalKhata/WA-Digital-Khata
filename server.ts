@@ -275,25 +275,14 @@ function buildDeviceEmailHtml(payload: {
                   Is this you?
                 </p>
 
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
-                  <tr>
-                    <td align="center" bgcolor="#16a34a" style="border-radius:10px;">
-                      <a href="${escapeHtml(payload.allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        Yes, It's Me
-                      </a>
-                    </td>
-                  </tr>
-                </table>
+                <a href="${escapeHtml(payload.allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;max-width:340px;margin:10px auto;padding:16px 24px;background-color:#16a34a;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700;line-height:1.25;text-decoration:none;text-align:center;border-radius:10px;">Yes, It's Me</a>
+                <a href="${escapeHtml(payload.denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;max-width:340px;margin:10px auto 14px;padding:16px 24px;background-color:#dc2626;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700;line-height:1.25;text-decoration:none;text-align:center;border-radius:10px;">No, Block It</a>
 
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:16px;">
-                  <tr>
-                    <td align="center" bgcolor="#dc2626" style="border-radius:10px;">
-                      <a href="${escapeHtml(payload.denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        No, Block It
-                      </a>
-                    </td>
-                  </tr>
-                </table>
+                <p style="margin:12px 0 8px;font-size:12px;color:#475569;text-align:center;line-height:1.6;">
+                  Agar button kaam na kare to ye link kholo:<br/>
+                  Yes, It's Me: <a href="${escapeHtml(payload.allowUrl)}" target="_blank" rel="noopener noreferrer" style="color:#16a34a;word-break:break-all;">${escapeHtml(payload.allowUrl)}</a><br/>
+                  No, Block It: <a href="${escapeHtml(payload.denyUrl)}" target="_blank" rel="noopener noreferrer" style="color:#dc2626;word-break:break-all;">${escapeHtml(payload.denyUrl)}</a>
+                </p>
 
                 <p style="margin:0;font-size:12px;color:#64748b;text-align:center;line-height:1.4;">
                   Note: Security buttons can only be used once and expire automatically after use.
