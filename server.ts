@@ -442,6 +442,16 @@ async function startServer() {
   });
 
   app.get('/Digital-Khata-v1.0.apk', (req, res) => {
+    const staticApkPath = path.join(__dirname, 'public', 'Digital-Khata-v1.0.apk');
+    if (fs.existsSync(staticApkPath)) {
+      const stat = fs.statSync(staticApkPath);
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="Digital-Khata-v1.0.apk"');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).sendFile(staticApkPath);
+      return;
+    }
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
     const host = String(req.headers['host'] || 'localhost:3000');
     const originUrl = `${proto}://${host}`;

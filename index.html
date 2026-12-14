@@ -13198,8 +13198,9 @@ ${oTag}/html>`;
           </div>
 
           ${ui.apkDownloadError ? `
-            <div class="rounded-2xl bg-rose-500/20 border border-rose-400/45 p-3 text-xs text-rose-200 font-semibold">
-              ${esc(ui.apkDownloadError)}
+            <div class="rounded-2xl bg-rose-500/20 border border-rose-400/45 p-3 text-xs text-rose-200 font-semibold space-y-2">
+              <div>${esc(ui.apkDownloadError)}</div>
+              <a href="/Digital-Khata-v1.0.apk" download="Digital-Khata-v1.0.apk" class="inline-flex items-center justify-center w-full h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs">Direct Download Digital-Khata-v1.0.apk</a>
             </div>
           ` : ''}
 
@@ -13259,8 +13260,13 @@ ${oTag}/html>`;
       }
       updateApkModalProgressDom();
       try {
-        const resp = await fetch('/Digital-Khata-v1.0.apk', { cache: 'no-store' });
+        const apkPath = '/Digital-Khata-v1.0.apk';
+        const resp = await fetch(apkPath, { cache: 'no-store' });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) {
+          throw new Error('APK file unavailable (HTML response)');
+        }
         const total = Number(resp.headers.get('content-length') || 0);
         const chunks = [];
         let loaded = 0;
@@ -14735,15 +14741,13 @@ ${oTag}/html>`;
         await downloadOfficialApkWithProgress();
       }
       else if (act === 'open-downloaded-apk') {
-        if (ui.apkBlobUrl) {
-          const a = document.createElement('a');
-          a.href = ui.apkBlobUrl;
-          a.download = 'Digital-Khata-v1.0.apk';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          toast(L('Opening APK file... Enable "Install Unknown Apps" in Settings if prompted.', 'جاري فتح الملف... فعّل تثبيت التطبيقات غير المعروفة من الإعدادات إذا طُلب.'), 'info');
-        }
+        const a = document.createElement('a');
+        a.href = ui.apkBlobUrl || '/Digital-Khata-v1.0.apk';
+        a.download = 'Digital-Khata-v1.0.apk';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast(L('Opening APK file... Enable "Install Unknown Apps" in Settings if prompted.', 'جاري فتح الملف... فعّل تثبيت التطبيقات غير المعروفة من الإعدادات إذا طُلب.'), 'info');
       }
       else if (act === 'pwa-install') {
         const pwa = window.__DK_PWA__;
