@@ -6089,6 +6089,45 @@ ${oTag}/html>`;
       }
     }
 
+    async function sharePdfOnlyOnWhatsApp(pdfBlob, fileName, waPhone = '', toastMsg = '') {
+      if (!pdfBlob) {
+        toast(L('Could not generate PDF.', 'تعذر إنشاء ملف PDF.'), 'error');
+        return;
+      }
+      try {
+        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+        if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [pdfFile] }))) {
+          await navigator.share({ files: [pdfFile] });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+
+      const url = URL.createObjectURL(pdfBlob);
+      const dl = document.createElement('a');
+      dl.href = url;
+      dl.download = fileName;
+      document.body.appendChild(dl);
+      dl.click();
+      dl.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1800);
+
+      const cleanPhone = String(waPhone || '').replace(/\D/g, '');
+      const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/';
+      const link = document.createElement('a');
+      link.href = waUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast(
+        toastMsg || L('PDF downloaded — attach PDF in WhatsApp ✓', 'تم تنزيل ملف PDF — أرفق الملف في واتساب ✓'),
+        'success'
+      );
+    }
+
     async function shareInvoiceOnWhatsApp(inv) {
       if (!inv) return;
       const rawPhone = String(inv.custPhone || '').trim();
@@ -6098,24 +6137,13 @@ ${oTag}/html>`;
         return;
       }
 
-      const isInvAr = inv.lang === 'ar';
-      const shortMessage = isInvAr
-        ? `السلام عليكم ${inv.custName}، إليكم الفاتورة رقم ${inv.invoiceNo} من ${inv.shopName}. شكراً لتعاملكم معنا!`
-        : `Assalam-o-Alaikum ${inv.custName}, your Invoice (${inv.invoiceNo}) from ${inv.shopName} is ready. Thank you!`;
       const safeCust = String(inv.custName || 'Customer').replace(/[^a-zA-Z0-9\u0600-\u06FF]+/g, '_') || 'Customer';
       const fileName = `${inv.invoiceNo || 'Invoice'}_${safeCust}.pdf`;
 
+      let pdfBlob = null;
       try {
-        toast(L('Preparing Invoice PDF & WhatsApp...', 'جاري تجهيز الفاتورة وفتح واتساب...'), 'info');
-        const pdfBlob = await generateInvoicePdfBlob(inv);
-        const url = URL.createObjectURL(pdfBlob);
-        const dl = document.createElement('a');
-        dl.href = url;
-        dl.download = fileName;
-        document.body.appendChild(dl);
-        dl.click();
-        dl.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        toast(L('Preparing Invoice PDF...', 'جاري تجهيز الفاتورة PDF...'), 'info');
+        pdfBlob = await generateInvoicePdfBlob(inv);
       } catch (e) {
         toast(L('Error generating PDF: ', 'خطأ في إنشاء PDF: ') + (e?.message || e), 'error');
         return;
@@ -6125,15 +6153,13 @@ ${oTag}/html>`;
       if (waPhone.startsWith('00')) waPhone = waPhone.slice(2);
       if (waPhone.startsWith('0') && waPhone.length === 11) waPhone = '92' + waPhone.slice(1);
       else if (waPhone.startsWith('05') && waPhone.length === 10) waPhone = '966' + waPhone.slice(1);
-      const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(shortMessage)}`;
-      const link = document.createElement('a');
-      link.href = waUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      toast(L('Invoice PDF downloaded & WhatsApp opened ✓', 'تم تنزيل الفاتورة وفتح واتساب ✓'), 'success');
+
+      await sharePdfOnlyOnWhatsApp(
+        pdfBlob,
+        fileName,
+        waPhone,
+        L('Invoice PDF downloaded — attach PDF in WhatsApp ✓', 'تم تنزيل الفاتورة PDF — أرفق الملف في واتساب ✓')
+      );
     }
 
     function getWorkshopSummaryPrintModel() {
@@ -6374,32 +6400,20 @@ ${oTag}/html>`;
     }
 
     async function shareWorkshopSummaryOnWhatsApp() {
-      const info = getWorkshopSummaryPrintModel();
-      const m = info.m;
-      const summaryText = isAr()
-        ? `*${info.shopName}*\n📅 ${info.dateTimeLabel}\n💰 إجمالي الأرباح: ${fmtRs(m.totalProfit)}\n📈 دخل هذا الشهر: ${fmtRs(m.monthIncome)}\n📉 مصاريف هذا الشهر: ${fmtRs(m.monthExpense)}\n🧾 إجمالي الدين المتبقي: ${fmtRs(m.custBaqaya)}`
-        : `*${info.shopName} — Financial Summary*\n📅 ${info.dateTimeLabel}\n💰 Total Profit: ${fmtRs(m.totalProfit)}\n📈 This Month Income: ${fmtRs(m.monthIncome)}\n📉 This Month Expense: ${fmtRs(m.monthExpense)}\n🧾 Customers Udhaar: ${fmtRs(m.custBaqaya)}`;
-
+      let pdfBlob = null;
       try {
-        const pdfBlob = await generateWorkshopSummaryPdfBlob();
-        if (pdfBlob && navigator.share && navigator.canShare) {
-          const file = new File([pdfBlob], `DigitalKhata_Report_${todayISO()}.pdf`, { type: 'application/pdf' });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ title: info.shopName, text: summaryText, files: [file] });
-            return;
-          }
-        }
-      } catch (e) {}
-
-      const url = `https://wa.me/?text=${encodeURIComponent(summaryText)}`;
-      const a = document.createElement('a');
-      a.href = url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast(L('WhatsApp opened with live report summary ✓', 'تم فتح واتساب بملخص التقرير المباشر ✓'), 'success');
+        toast(L('Preparing Report PDF...', 'جاري تجهيز التقرير PDF...'), 'info');
+        pdfBlob = await generateWorkshopSummaryPdfBlob();
+      } catch (e) {
+        toast(L('Error generating PDF: ', 'خطأ في إنشاء PDF: ') + (e?.message || e), 'error');
+        return;
+      }
+      await sharePdfOnlyOnWhatsApp(
+        pdfBlob,
+        `DigitalKhata_Report_${todayISO()}.pdf`,
+        '',
+        L('Report PDF downloaded — attach PDF in WhatsApp ✓', 'تم تنزيل التقرير PDF — أرفق الملف في واتساب ✓')
+      );
     }
 
     function buildUnifiedRecordsList() {
@@ -9434,6 +9448,24 @@ ${oTag}/html>`;
       }, 200);
     }
 
+    async function shareMonthlyReportOnWhatsApp(monthKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : (ui.reportMonthKey || currentMonthKey());
+      let pdfBlob = null;
+      try {
+        toast(L('Preparing Monthly Report PDF...', 'جاري تجهيز التقرير الشهري PDF...'), 'info');
+        pdfBlob = await generateMonthlyFinancialReportPdfBlob(mk);
+      } catch (e) {
+        toast(L('Error generating PDF: ', 'خطأ في إنشاء PDF: ') + (e?.message || e), 'error');
+        return;
+      }
+      await sharePdfOnlyOnWhatsApp(
+        pdfBlob,
+        `Monthly_Financial_Report_${mk}.pdf`,
+        '',
+        L('Monthly Report PDF downloaded — attach PDF in WhatsApp ✓', 'تم تنزيل التقرير الشهري PDF — أرفق الملف في واتساب ✓')
+      );
+    }
+
     function renderReport() {
       const mk = /^\d{4}-\d{2}$/.test(String(ui.reportMonthKey || '')) ? String(ui.reportMonthKey) : currentMonthKey();
       ui.reportMonthKey = mk;
@@ -9447,9 +9479,12 @@ ${oTag}/html>`;
         <div class="max-w-4xl mx-auto bg-white text-slate-900 rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-5">
           <!-- HEADER -->
           <div class="space-y-3 border-b border-slate-200 pb-4">
-            <div class="flex items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900">Monthly Financial Report</h1>
-              <button type="button" data-action="print-monthly-report" class="px-3.5 sm:px-4 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">PRINT REPORT</button>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" data-action="share-monthly-report-wa" class="px-3 sm:px-3.5 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">💬 WhatsApp PDF</button>
+                <button type="button" data-action="print-monthly-report" class="px-3.5 sm:px-4 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">PRINT REPORT</button>
+              </div>
             </div>
             <div class="text-center space-y-2">
               <div class="text-base sm:text-lg font-bold text-slate-800">${esc(rep.monthYearLabel)}</div>
@@ -10286,7 +10321,7 @@ ${oTag}/html>`;
               <button type="button" data-action="export-excel" class="h-11 rounded-xl glass-card text-xs font-bold cursor-pointer">${L('Export to Excel', 'تصدير إلى Excel')}</button>
               <button type="button" data-action="print-summary" class="h-11 rounded-xl glass-card text-xs font-bold cursor-pointer">${L('Export to PDF', 'تصدير إلى PDF')}</button>
             </div>
-            <button type="button" data-share-wa="" class="w-full h-11 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">${L('WhatsApp Share Summary', 'مشاركة ملخص الحساب على واتساب')}</button>
+            <button type="button" data-share-wa="" class="w-full h-11 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">${L('WhatsApp Share Report PDF', 'مشاركة التقرير PDF على واتساب')}</button>
           </div>
 
           ${renderGoogleDriveCard()}
@@ -14480,6 +14515,7 @@ ${oTag}/html>`;
       else if (act === 'print-summary') { openModal('print-report-preview'); }
       else if (act === 'print-report-now') { closeModal(); await printWorkshopSummaryWithFallback(); }
       else if (act === 'print-monthly-report') { await printMonthlyFinancialReport(ui.reportMonthKey || currentMonthKey()); }
+      else if (act === 'share-monthly-report-wa') { await shareMonthlyReportOnWhatsApp(ui.reportMonthKey || currentMonthKey()); }
       else if (act === 'share-report-wa') { await shareWorkshopSummaryOnWhatsApp(); }
       else if (act === 'print-records-pdf') { printRecordsListReport(); }
       else if (act === 'export-excel') { exportToExcel(); }
