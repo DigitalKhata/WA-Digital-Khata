@@ -3932,13 +3932,13 @@ ${oTag}body style="margin:0;padding:0;background-color:#f1f5f9;font-family:Arial
                 </div>
               ` : `
                 <p style="margin:0 0 16px;font-size:16px;font-weight:700;color:#0f172a;text-align:center;">
-                  Kya ye device aapka hai?
+                  Is this you?
                 </p>
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
                   <tr>
                     <td align="center" bgcolor="#16a34a" style="border-radius:10px;">
                       <a href="${esc(allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        ALLOW - Yes, Ye Mera Device Hai
+                        Yes, It's Me
                       </a>
                     </td>
                   </tr>
@@ -3947,7 +3947,7 @@ ${oTag}body style="margin:0;padding:0;background-color:#f1f5f9;font-family:Arial
                   <tr>
                     <td align="center" bgcolor="#dc2626" style="border-radius:10px;">
                       <a href="${esc(denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        NOT ALLOW - Ye Mera Device Nahi Hai
+                        No, Block It
                       </a>
                     </td>
                   </tr>
@@ -4004,7 +4004,7 @@ ${oTag}/html>`;
         return { ok: true, provider: serverResult.provider };
       }
 
-      // EmailJS fallback (strictly NO raw URLs in plain-text fields; embed links only in HTML button hrefs)
+      // EmailJS fallback (supports both HTML templates and OTP {{passcode}} templates)
       const isAlert = payload.kind === 'blocked-alert';
       const subject = isAlert
         ? `ALERT: Blocked Device Login Attempt (${payload.deviceName || 'Unknown Device'})`
@@ -4012,6 +4012,9 @@ ${oTag}/html>`;
       const htmlBody = (serverResult && typeof serverResult.html === 'string' && serverResult.html)
         ? serverResult.html
         : buildDeviceApprovalEmailHtmlClient(payload, allowUrl, denyUrl);
+      const buttonsHtml = (!isAlert && allowUrl && denyUrl)
+        ? `<div style="margin:16px 0;text-align:center;"><a href="${esc(allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 22px;background-color:#16a34a;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;text-decoration:none;border-radius:10px;margin:4px 6px;">Yes, It's Me</a><a href="${esc(denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 22px;background-color:#dc2626;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;text-decoration:none;border-radius:10px;margin:4px 6px;">No, Block It</a></div>`
+        : '';
       const cleanSummary = isAlert
         ? [
             'ALERT: Unauthorized Device Blocked (Owner ne Allow Nahi Kiya)',
@@ -4029,7 +4032,10 @@ ${oTag}/html>`;
             `Location: ${payload.location || ''}`,
             `IP Address: ${payload.ip || ''}`,
             `Browser / App Version: ${payload.browserVersion || ''}`,
-            'Kya ye device aapka hai?'
+            '',
+            'Is this you?',
+            ...(allowUrl ? ['', "[ Yes, It's Me ]", allowUrl] : []),
+            ...(denyUrl ? ['', '[ No, Block It ]', denyUrl] : [])
           ].join('\n');
 
       try {
@@ -4049,11 +4055,12 @@ ${oTag}/html>`;
               location: payload.location || '',
               ip_address: payload.ip || '',
               browser_version: payload.browserVersion || '',
-              question: 'Kya ye device aapka hai?',
-              allow_label: 'ALLOW - Yes, Ye Mera Device Hai',
-              deny_label: 'NOT ALLOW - Ye Mera Device Nahi Hai',
+              question: 'Is this you?',
+              allow_label: "Yes, It's Me",
+              deny_label: 'No, Block It',
               allow_url: allowUrl,
               deny_url: denyUrl,
+              buttons_html: buttonsHtml,
               html: htmlBody,
               html_body: htmlBody,
               passcode: cleanSummary,
@@ -7280,7 +7287,7 @@ ${oTag}/html>`;
                 </div>
                 <h1 class="mt-3 text-lg font-extrabold text-white">${esc(isFinalizing ? L('Device Approved ✓', 'تمت الموافقة على الجهاز ✓') : L('Waiting For Owner Approval', 'بانتظار موافقة المالك'))}</h1>
                 <p class="text-xs text-sec mt-1 leading-relaxed">
-                  ${esc(L('An approval email has been sent to the Owner. Login stays on hold until the Owner clicks "ALLOW - Yes, Ye Mera Device Hai".', 'تم إرسال بريد موافقة إلى المالك. سيبقى الدخول معلقاً حتى يضغط المالك على السماح.'))}
+                  ${esc(L('An approval email has been sent to the Owner. Login stays on hold until the Owner clicks "Yes, It\'s Me".', 'تم إرسال بريد موافقة إلى المالك. سيبقى الدخول معلقاً حتى يضغط المالك على السماح.'))}
                 </p>
               `}
             </div>
@@ -7321,7 +7328,7 @@ ${oTag}/html>`;
                   ${p.emailSending
                     ? esc(L('Sending approval email to Owner...', 'جاري إرسال بريد الموافقة إلى المالك...'))
                     : (p.emailSent
-                        ? esc(L('Email Sent ✓ Waiting indefinitely until Owner taps ALLOW...', 'تم إرسال البريد ✓ بانتظار موافقة المالك...'))
+                        ? esc(L('Email Sent ✓ Waiting indefinitely until Owner taps "Yes, It\'s Me"...', 'تم إرسال البريد ✓ بانتظار موافقة المالك...'))
                         : esc(p.emailError || L('Check Owner email inbox & spam folder.', 'تحقق من صندوق الوارد والبريد العشوائي للمالك.')))}
                 </div>
               </div>

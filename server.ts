@@ -272,14 +272,14 @@ function buildDeviceEmailHtml(payload: {
                 </div>
               ` : `
                 <p style="margin:0 0 16px;font-size:16px;font-weight:700;color:#0f172a;text-align:center;">
-                  Kya ye device aapka hai?
+                  Is this you?
                 </p>
 
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:12px;">
                   <tr>
                     <td align="center" bgcolor="#16a34a" style="border-radius:10px;">
                       <a href="${escapeHtml(payload.allowUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        ALLOW - Yes, Ye Mera Device Hai
+                        Yes, It's Me
                       </a>
                     </td>
                   </tr>
@@ -289,7 +289,7 @@ function buildDeviceEmailHtml(payload: {
                   <tr>
                     <td align="center" bgcolor="#dc2626" style="border-radius:10px;">
                       <a href="${escapeHtml(payload.denyUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:14px 18px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;text-align:center;border-radius:10px;">
-                        NOT ALLOW - Ye Mera Device Nahi Hai
+                        No, Block It
                       </a>
                     </td>
                   </tr>
@@ -449,7 +449,7 @@ async function startServer() {
       }
     }
 
-    res.json({ ok: true, provider: 'client-emailjs-fallback', subject });
+    res.json({ ok: true, provider: 'client-emailjs-fallback', subject, html });
   });
 
   app.get('/Digital-Khata-v1.0.apk', (req, res) => {
