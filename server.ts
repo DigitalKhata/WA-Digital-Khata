@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
 import nodemailer from 'nodemailer';
+import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
@@ -14,6 +15,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+
+const geminiAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+    })
+  : null;
 
 // CRC-32 table for valid ZIP/APK packaging
 const CRC32_TABLE = new Uint32Array(256);
@@ -439,6 +447,113 @@ async function startServer() {
     }
 
     res.json({ ok: true, provider: 'client-emailjs-fallback', subject, html });
+  });
+
+  app.post('/api/kitchen-ai-parse', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const prompt = String(body.prompt || '').trim();
+    if (!prompt) {
+      res.status(400).json({ ok: false, error: 'Prompt is required.' });
+      return;
+    }
+    if (!geminiAi) {
+      res.status(503).json({
+        ok: false,
+        code: 'AI_KEY_MISSING',
+        error: 'Gemini API key is not configured on the server. Use Settings > Secrets to enable live AI parsing.'
+      });
+      return;
+    }
+    try {
+      const ctxWorkType = String(body.workType || 'Kitchen Cabinet');
+      const ctxShape = String(body.shape || 'L-Shape');
+      const ctxColour = String(body.colour || 'White');
+      const ctxGlass = String(body.glass || 'Clear');
+      const ctxSize = String(body.size || '');
+      const selectedLabel = String(body.selectedModuleLabel || '');
+
+      const interaction = await geminiAi.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are an expert aluminium fabrication CAD command parser for 22 work types (Kitchen Cabinet, Sliding Window, Casement Window, Fixed Window, Ventilation / Ventilator, Sliding Door, Hinged Door, Folding Door, Bathroom Door, Aluminium Wardrobe, Showcase / Display Rack, Partition, Shop Front, Curtain Wall / Glass Front, Aluminium Railing / Grill, Aluminium Ladder / Seeri, LED Mirror / Dressing Table, Office Table / Counter, Mosquito Jali Door / Window, Skylight / Roof Window, Aluminium Bed / Charpai Frame, Washing Area / Laundry Cabinet). ' +
+          'Users write in Roman Urdu, Urdu script, or English. ' +
+          'Extract exact structured changes: workType (only if user explicitly switches type), colour, glass, shutters, hasJali, kitchen shape, removeOpenShelves, deleteSelected, deleteTypes, addActions. ' +
+          'Do not guess extra items the user forbade (e.g. "open shelf mat rakho" means removeOpenShelves=true and deleteTypes includes "open_shelf"). ' +
+          'Return valid JSON matching the schema.',
+        input: JSON.stringify({
+          currentWorkType: ctxWorkType,
+          currentShape: ctxShape,
+          currentColour: ctxColour,
+          currentGlass: ctxGlass,
+          currentSize: ctxSize,
+          selectedCabinet: selectedLabel || null,
+          userDescription: prompt
+        }),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              workType: {
+                type: 'string',
+                enum: [
+                  'Kitchen Cabinet', 'Sliding Window', 'Casement Window', 'Fixed Window',
+                  'Ventilation / Ventilator', 'Sliding Door', 'Hinged Door', 'Folding Door',
+                  'Bathroom Door', 'Aluminium Wardrobe', 'Showcase / Display Rack', 'Partition',
+                  'Shop Front', 'Curtain Wall / Glass Front', 'Aluminium Railing / Grill',
+                  'Aluminium Ladder / Seeri', 'LED Mirror / Dressing Table', 'Office Table / Counter',
+                  'Mosquito Jali Door / Window', 'Skylight / Roof Window',
+                  'Aluminium Bed / Charpai Frame', 'Washing Area / Laundry Cabinet'
+                ]
+              },
+              shape: { type: 'string', enum: ['Straight', 'L-Shape', 'U-Shape', 'Parallel'] },
+              colour: {
+                type: 'string',
+                enum: [
+                  'Cream', 'Silver', 'Champagne', 'Golden Dark', 'Bronze', 'Black', 'White',
+                  'Grey', 'Dark Grey', 'Wooden - Walnut', 'Wooden - Teak', 'Wooden - Oak',
+                  'Wooden - Dark Brown', 'Wooden', 'Blue Grey', 'Powder Red', 'Powder Blue', 'Powder Green'
+                ]
+              },
+              glass: { type: 'string', enum: ['Clear', 'Bronze', 'Black', 'Blue', 'Frosted', 'Mirror', 'Green'] },
+              shutters: { type: 'integer' },
+              hasJali: { type: 'boolean' },
+              removeOpenShelves: { type: 'boolean' },
+              deleteSelected: { type: 'boolean' },
+              deleteTypes: {
+                type: 'array',
+                items: { type: 'string', enum: ['open_shelf', 'tall_unit', 'fridge', 'drawer_stack', 'glass_upper', 'plain_upper', 'sink', 'stove', 'base_shutter'] }
+              },
+              addActions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: ['drawer', 'tall', 'open_shelf', 'sink', 'stove', 'glass_upper', 'fridge', 'base_shutter', 'plain_upper'] },
+                    qty: { type: 'integer' },
+                    wall: { type: 'string', enum: ['back', 'left', 'right', 'island'] },
+                    position: { type: 'string', enum: ['left', 'center', 'right'] },
+                    zone: { type: 'string', enum: ['base', 'upper', 'tall'] }
+                  },
+                  required: ['kind']
+                }
+              },
+              note: { type: 'string' }
+            }
+          }
+        }
+      });
+
+      const rawJson = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      res.json({ ok: true, provider: 'gemini-helium', command: parsed });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ ok: false, error: msg });
+    }
   });
 
   app.get('/Digital-Khata-v1.0.apk', (req, res) => {

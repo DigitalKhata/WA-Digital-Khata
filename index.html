@@ -527,6 +527,36 @@
     }
     .module-theme-card:hover { transform: translateY(-2px); border-color: var(--accent); }
     .module-theme-card:active { transform: scale(0.97); }
+    /* AI Aluminium Designer: Mobile touch feedback & tap ergonomics */
+    .dk-designer-scope button,
+    .dk-designer-scope a[href] {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, filter 140ms ease, opacity 140ms ease;
+    }
+    .dk-designer-scope button:active:not(:disabled),
+    .dk-designer-scope a[href]:active {
+      transform: scale(0.96);
+      filter: brightness(1.08);
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.28);
+    }
+    .dk-designer-scope button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .dk-designer-scope .dk-designer-scroll {
+      touch-action: pan-x pan-y;
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .dk-designer-scope button:hover:not(:disabled),
+      .dk-designer-scope a[href]:hover {
+        filter: brightness(1.06);
+      }
+    }
     /* High-Contrast Yellow / White Keyboard Focus Ring */
     :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"]):focus-visible,
     body.keyboard-mode-enabled.keyboard-nav-active :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"]):focus {
@@ -1119,6 +1149,7 @@
         rentPayments: [],
         committees: [],
         aluminumDesigns: [],
+        favoriteDesigns: [],
         archivedReports: [],
         monthlyStockReport: {},
         lastActiveMonth: '',
@@ -1260,6 +1291,7 @@
         },
         notificationHistory: Array.isArray(parsed.notificationHistory) ? parsed.notificationHistory.slice(0, 100) : [],
         aluminumDesigns: Array.isArray(parsed.aluminumDesigns) ? parsed.aluminumDesigns : [],
+        favoriteDesigns: Array.isArray(parsed.favoriteDesigns) ? parsed.favoriteDesigns : [],
         monthlyStockReport: (parsed.monthlyStockReport && typeof parsed.monthlyStockReport === 'object') ? parsed.monthlyStockReport : {},
         rememberMe: { ...def.rememberMe, ...(parsed.rememberMe || {}) },
         kyc: { ...def.kyc, ...(parsed.kyc || {}) }
@@ -3533,13 +3565,13 @@
 
     function countWorkshopRecordsLocal(d) {
       if (!d || typeof d !== 'object') return 0;
-      const keys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns'];
+      const keys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns', 'favoriteDesigns'];
       return keys.reduce((s, k) => s + (Array.isArray(d[k]) ? d[k].length : 0), 0);
     }
 
     function mergeLocalAndCloudRecords(cloudData, localData) {
       const merged = { ...(cloudData || {}) };
-      const arrKeys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns', 'archivedReports'];
+      const arrKeys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns', 'favoriteDesigns', 'archivedReports'];
       let addedCount = 0;
       arrKeys.forEach(k => {
         const cArr = Array.isArray(cloudData?.[k]) ? cloudData[k] : [];
@@ -4981,6 +5013,7 @@ ${oTag}/html>`;
           rentPayments: state.rentPayments,
           committees: state.committees,
           aluminumDesigns: state.aluminumDesigns || [],
+          favoriteDesigns: state.favoriteDesigns || [],
           archivedReports: state.archivedReports,
           monthlyStockReport: state.monthlyStockReport || {},
           lastActiveMonth: state.lastActiveMonth,
@@ -5054,6 +5087,7 @@ ${oTag}/html>`;
       if (Array.isArray(d.rentPayments)) state.rentPayments = d.rentPayments;
       if (Array.isArray(d.committees)) state.committees = d.committees;
       if (Array.isArray(d.aluminumDesigns)) state.aluminumDesigns = d.aluminumDesigns;
+      if (Array.isArray(d.favoriteDesigns)) state.favoriteDesigns = d.favoriteDesigns;
       if (Array.isArray(d.archivedReports)) state.archivedReports = d.archivedReports;
       if (d.monthlyStockReport && typeof d.monthlyStockReport === 'object') state.monthlyStockReport = d.monthlyStockReport;
       if (d.lastActiveMonth) state.lastActiveMonth = d.lastActiveMonth;
@@ -7012,8 +7046,15 @@ ${oTag}/html>`;
       const nowMs = Date.now();
       const weekCutoffMs = nowMs - 7 * 86400000;
 
+      const LEGACY_EXP_CATS = ['Mess', 'Diesel', 'Rent', 'Committee', 'Salary', 'Supplier'];
       return records.filter(r => {
-        if (catF !== 'all' && r.category !== catF) return false;
+        if (catF === 'old') {
+          const sub = String(r.subCategory || '').trim();
+          const isLegacy = LEGACY_EXP_CATS.some(c => sub.toLowerCase() === c.toLowerCase()) || r.category === 'Staff';
+          if (!isLegacy) return false;
+        } else if (catF !== 'all' && r.category !== catF) {
+          return false;
+        }
         if (timeF === 'today' && r.date !== today) return false;
         if (timeF === 'month' && !String(r.date || '').startsWith(curMonth)) return false;
         if (timeF === 'week') {
@@ -9280,9 +9321,94 @@ ${oTag}/html>`;
     // EXPENSES & DEDICATED MODULE VIEWS (Diesel, Committee, Expenses)
     // ========================
     function renderExpenses(forcedCat = null) {
-      const catTitle = forcedCat ? trCat(forcedCat) : L('Workshop Expenses', 'مصاريف الورشة');
+      const LEGACY_EXP_CATS = ['Mess', 'Diesel', 'Rent', 'Committee', 'Salary', 'Supplier'];
+
+      // CLEAN EXPENSES PAGE: ONLY BILL + TOTAL BILL + TOTAL PAYMENT + "+ Payment Add Karo"
+      if (!forcedCat) {
+        const billList = [...state.transactions]
+          .filter(t => t.type === 'expense' && !LEGACY_EXP_CATS.includes(String(t.category || '')))
+          .reverse();
+        const legacyCount = state.transactions.filter(t => t.type === 'expense' && LEGACY_EXP_CATS.includes(String(t.category || ''))).length;
+        const totalBill = billList.reduce((s, t) => s + Number(t.amount || 0), 0);
+        const totalPayment = billList.reduce((s, t) => s + Number(t.paidAmount !== undefined ? t.paidAmount : (t.amount || 0)), 0);
+
+        return `
+          <div class="space-y-4 pb-6">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <button type="button" data-nav="home" aria-label="${esc(L('Back', 'رجوع'))}" class="w-10 h-10 rounded-xl glass-card flex items-center justify-center shrink-0 cursor-pointer">${icon('back', 'w-5 h-5')}</button>
+                <h1 class="text-xl font-extrabold">${esc(L('Expenses', 'المصاريف'))}</h1>
+              </div>
+              ${legacyCount > 0 ? `<button type="button" data-open-old-records="1" class="px-3 h-9 rounded-xl glass-card text-[11px] font-bold text-sec cursor-pointer">Old Records (${legacyCount})</button>` : ''}
+            </div>
+
+            <!-- TOP SUMMARY: TOTAL BILL & TOTAL PAYMENT -->
+            <div class="grid grid-cols-2 gap-3">
+              <div class="glass-card rounded-2xl p-4 space-y-1 border border-orange-400/30">
+                <div class="text-xs font-bold text-sec">Total Bill:</div>
+                <div class="text-lg sm:text-xl font-extrabold text-orange-400 tabular-nums">${esc(fmtRs(totalBill))}</div>
+              </div>
+              <div class="glass-card rounded-2xl p-4 space-y-1 border border-emerald-400/30">
+                <div class="text-xs font-bold text-sec">Total Payment:</div>
+                <div class="text-lg sm:text-xl font-extrabold text-emerald-400 tabular-nums">${esc(fmtRs(totalPayment))}</div>
+              </div>
+            </div>
+
+            <!-- SECTION 1: BILL -->
+            <div class="space-y-2.5">
+              <h2 class="text-2xl font-extrabold tracking-wide px-1">BILL</h2>
+              ${billList.length === 0 ? `
+                <div class="glass-card rounded-3xl p-8 text-center">
+                  <p class="text-sm text-sec">Abhi koi bill add nahi hua.</p>
+                </div>
+              ` : `
+                <div class="glass-card rounded-3xl divide-y divide-white/10 px-4">
+                  ${billList.map(t => {
+                    const sName = (t.shopName || '').trim() || (t.title || '').trim() || 'Unknown Shop';
+                    return `
+                    <div class="py-3.5 flex items-start justify-between gap-3 text-xs">
+                      <div class="flex items-start gap-3 min-w-0 flex-1">
+                        ${t.billPhoto ? `
+                          <button type="button" data-view-bill-photo="${esc(t.id)}" class="w-14 h-14 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer bg-white/5" title="View Bill Photo">
+                            <img src="${esc(t.billPhoto)}" alt="Bill" class="w-full h-full object-cover" />
+                          </button>
+                        ` : `
+                          <div class="w-12 h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-lg shrink-0">🧾</div>
+                        `}
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                          <div class="text-sm font-extrabold truncate">${esc(sName)}</div>
+                          <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-sec">
+                            ${t.billNumber ? `<span class="text-cyan-300 font-bold">Bill #${esc(t.billNumber)}</span>` : ''}
+                            <span>${esc(formatShortDate(t.date))}</span>
+                          </div>
+                          ${t.note ? `<div class="text-[11px] text-mut truncate">${esc(t.note)}</div>` : ''}
+                        </div>
+                      </div>
+                      <div class="flex flex-col items-end gap-2 shrink-0">
+                        <span class="text-sm font-extrabold text-orange-400 tabular-nums">${esc(fmtRs(t.amount || 0))}</span>
+                        <div class="flex items-center gap-1.5">
+                          <button type="button" data-edit-expense="${esc(t.id)}" class="px-2.5 h-8 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer">✏️ Edit</button>
+                          <button type="button" data-delete-tx="${esc(t.id)}" class="px-2.5 h-8 rounded-lg bg-rose-500/15 text-rose-400 hover:text-rose-300 font-bold cursor-pointer">✕</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;}).join('')}
+                </div>
+              `}
+            </div>
+
+            <!-- SECTION 2: BIG "+ Payment Add Karo" BUTTON -->
+            <button type="button" data-modal="add-expense" class="w-full h-14 rounded-2xl btn-primary-grad text-sm sm:text-base font-extrabold shadow-xl cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98] transition-transform">
+              <span>+ Payment Add Karo</span>
+            </button>
+          </div>
+        `;
+      }
+
+      // DEDICATED MODULE VIEWS (Committee, Diesel — kept intact, all fields optional)
+      const catTitle = trCat(forcedCat);
       const list = [...state.transactions]
-        .filter(t => t.type === 'expense' && (!forcedCat || t.category === forcedCat))
+        .filter(t => t.type === 'expense' && t.category === forcedCat)
         .reverse();
       const total = list.reduce((s, t) => s + Number(t.amount || 0), 0);
 
@@ -9296,22 +9422,26 @@ ${oTag}/html>`;
             </div>
             ${state.committees.length === 0 ? `<p class="text-xs text-sec">${L('No committee plans added yet.', 'لا توجد جمعيات مضافة بعد.')}</p>` : state.committees.map(cm => `
               <div class="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <div class="font-bold text-sm">${esc(cm.name)}</div>
-                  <div class="text-sec">${L('Installment', 'القسط')}: ${esc(fmtRs(cm.monthlyAmount))}/${L('mo', 'شهر')} · ${L('Paid', 'المدفوع')} ${esc(cm.paidMonths || 0)}/${esc(cm.totalMonths)} ${L('months', 'أشهر')}</div>
+                <div class="min-w-0">
+                  <div class="font-bold text-sm truncate">${esc(cm.name || cm.memberName || 'Committee')}</div>
+                  <div class="text-sec">${cm.memberName ? esc(cm.memberName) + ' · ' : ''}${cm.mobile ? esc(cm.mobile) + ' · ' : ''}${esc(fmtRs(cm.monthlyAmount || 0))}${cm.month ? ' · ' + esc(cm.month) : ''} · ${L('Paid', 'المدفوع')} ${esc(cm.paidMonths || 0)}/${esc(cm.totalMonths || 10)}</div>
                 </div>
-                <button type="button" data-pay-committee="${esc(cm.id)}" class="px-3 h-9 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer">${L('Pay Installment', 'دفع القسط')}</button>
+                <button type="button" data-pay-committee="${esc(cm.id)}" class="px-3 h-9 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer shrink-0">${L('Pay Installment', 'دفع القسط')}</button>
               </div>
             `).join('')}
           </div>
         `;
       }
 
+      const addBtnHtml = forcedCat === 'Diesel'
+        ? `<button type="button" data-modal="add-diesel" class="px-4 h-11 rounded-xl btn-primary-grad text-xs font-bold cursor-pointer">+ Add Diesel</button>`
+        : `<button type="button" data-add-expense-cat="${esc(forcedCat)}" class="px-4 h-11 rounded-xl btn-primary-grad text-xs font-bold cursor-pointer">+ ${L('Add', 'إضافة')} ${esc(catTitle)}</button>`;
+
       return `
         <div class="space-y-4">
           <div class="flex items-center justify-between gap-3">
             <h1 class="text-xl font-extrabold">${esc(catTitle)}</h1>
-            <button type="button" data-add-expense-cat="${esc(forcedCat || 'Other')}" class="px-4 h-11 rounded-xl btn-primary-grad text-xs font-bold cursor-pointer">+ ${L('Add', 'إضافة')} ${esc(forcedCat ? trCat(forcedCat) : L('Expense', 'مصروف'))}</button>
+            ${addBtnHtml}
           </div>
           <div class="glass-card rounded-2xl p-4 flex items-center justify-between">
             <span class="text-xs text-sec">${L('Total', 'الإجمالي')} ${esc(catTitle)}</span>
@@ -9328,22 +9458,21 @@ ${oTag}/html>`;
                 <div class="py-3 flex items-start justify-between gap-3 text-xs">
                   <div class="flex items-start gap-2.5 min-w-0 flex-1">
                     ${t.billPhoto ? `
-                      <button type="button" data-view-bill-photo="${esc(t.id)}" class="w-12 h-12 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer bg-white/5" title="${esc(L('View Bill Photo', 'عرض صورة الفاتورة'))}">
+                      <button type="button" data-view-bill-photo="${esc(t.id)}" class="w-12 h-12 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer bg-white/5" title="View Photo">
                         <img src="${esc(t.billPhoto)}" alt="Bill" class="w-full h-full object-cover" />
                       </button>
                     ` : ''}
                     <div class="min-w-0 flex-1">
-                      <div class="text-sm font-semibold truncate">${esc(t.title)}</div>
-                      <div class="text-sec">${esc(trCat(t.category))} · ${esc(formatShortDate(t.date))}</div>
-                      ${(t.shopName || t.billNumber) ? `<div class="text-[11px] text-cyan-300 font-semibold mt-0.5 truncate">${t.shopName ? esc('🏪 ' + t.shopName) : ''}${t.shopName && t.billNumber ? ' · ' : ''}${t.billNumber ? esc(L('Bill #', 'فاتورة #') + t.billNumber) : ''}</div>` : ''}
+                      <div class="text-sm font-semibold truncate">${esc(t.title || t.vehicle || t.pumpName || catTitle)}</div>
+                      <div class="text-sec">${esc(formatShortDate(t.date))}${t.litre ? ` · ${esc(t.litre)} L` : ''}${t.rate ? ` @ ${esc(t.rate)}` : ''}${t.vehicle ? ` · ${esc(t.vehicle)}` : ''}${t.pumpName ? ` · ${esc(t.pumpName)}` : ''}</div>
                       ${t.note ? `<div class="text-[11px] text-mut mt-0.5 truncate">${esc(t.note)}</div>` : ''}
                     </div>
                   </div>
                   <div class="flex flex-col items-end gap-1.5 shrink-0">
-                    <span class="text-sm font-bold text-orange-400 tabular-nums">${esc(fmtRs(t.amount))}</span>
+                    <span class="text-sm font-bold text-orange-400 tabular-nums">${esc(fmtRs(t.amount || 0))}</span>
                     <div class="flex items-center gap-1.5">
-                      <button type="button" data-edit-expense="${esc(t.id)}" class="px-2 h-7 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer" title="${esc(L('Edit', 'تعديل'))}">✏️ ${esc(L('Edit', 'تعديل'))}</button>
-                      <button type="button" data-delete-tx="${esc(t.id)}" class="px-2 h-7 rounded-lg bg-rose-500/15 text-rose-400 hover:text-rose-300 cursor-pointer" title="${esc(L('Delete', 'حذف'))}">✕</button>
+                      <button type="button" data-edit-expense="${esc(t.id)}" class="px-2 h-7 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer">✏️ Edit</button>
+                      <button type="button" data-delete-tx="${esc(t.id)}" class="px-2 h-7 rounded-lg bg-rose-500/15 text-rose-400 hover:text-rose-300 cursor-pointer">✕</button>
                     </div>
                   </div>
                 </div>
@@ -10191,7 +10320,8 @@ ${oTag}/html>`;
         { id: 'Stock', label: L('Stock', 'المخزون') },
         { id: 'Payments', label: L('Payments', 'المدفوعات') },
         { id: 'Expenses', label: L('Expenses', 'المصاريف') },
-        { id: 'Staff', label: L('Staff', 'الموظفون') }
+        { id: 'Staff', label: L('Staff', 'الموظفون') },
+        { id: 'old', label: 'Old Records' }
       ];
       const timeTabs = [
         { id: 'today', label: L('Today', 'اليوم') },
@@ -12482,34 +12612,170 @@ ${oTag}/html>`;
       return window.__DK_DESIGNER_3D__ || null;
     }
 
+    function regenerateKitchenModulesForCurrent(inp, resetDesignBatch) {
+      const d3 = getDesigner3D();
+      if (!d3 || inp.workType !== 'Kitchen Cabinet') return;
+      if (!Array.isArray(inp.kitchenDesignOptions) || inp.kitchenDesignOptions.length !== 3 || resetDesignBatch) {
+        const seen = Array.isArray(inp.kitchenSeenPresetIds) ? inp.kitchenSeenPresetIds : [];
+        let picks = d3.pickThreeUniquePresets(seen);
+        const nextSeen = [...seen, ...picks.map(p => p.id)];
+        inp.kitchenSeenPresetIds = nextSeen.length >= (d3.KITCHEN_PRESETS || []).length ? picks.map(p => p.id) : nextSeen;
+        inp.kitchenDesignOptions = picks;
+        inp.activeDesignIndex = 0;
+        inp.kitchenPresetId = picks[0].id;
+        inp.colour = picks[0].colour;
+      }
+      const preset = d3.findPreset(inp.kitchenPresetId);
+      const totalL = Math.max(60, (Number(inp.lengthFt) || 0) * 12 + (Number(inp.lengthIn) || 0));
+      const totalW = Math.max(48, (Number(inp.widthFt) || 0) * 12 + (Number(inp.widthIn) || 0));
+      const totalH = Math.max(72, (Number(inp.heightFt) || 0) * 12 + (Number(inp.heightIn) || 0));
+      inp.kitchenModules = d3.generateKitchenLayout({
+        shape: inp.kitchenShape || 'L-Shape',
+        lengthIn: totalL,
+        widthIn: totalW,
+        heightIn: totalH,
+        preset,
+        includeOpenShelves: inp.kitchenIncludeOpenShelves
+      });
+      inp.selectedModuleId = '';
+      inp.kitchenOpenModuleIds = [];
+    }
+
     function ensureDesignerState() {
       const d3 = getDesigner3D();
       if (!ui.designerState) {
-        const defRates = d3 ? d3.getDefaultRates('3" Sliding', '5mm Clear') : {
-          aluminiumPerFt: 220, glassPerSqFt: 160, lock: 450, handle: 250, hinges: 120,
-          roller: 180, rubberPerFt: 18, screwPerPc: 5, siliconPerTube: 450, jaliPerSqFt: 85, labour: 2500, profitPercent: 20
+        const defRates = d3 ? d3.getDefaultRates('Kitchen 45mm', '5mm Clear') : {
+          aluminiumPerFt: 260, glassPerSqFt: 160, lock: 450, handle: 250, hinges: 120,
+          roller: 450, rubberPerFt: 18, screwPerPc: 5, siliconPerTube: 650, jaliPerSqFt: 95, labour: 8500, profitPercent: 20
         };
+        const initialPicks = d3 && d3.pickThreeUniquePresets ? d3.pickThreeUniquePresets([]) : [];
+        const firstPreset = initialPicks[0];
         ui.designerState = {
-          workType: 'Sliding Window',
+          workType: 'Kitchen Cabinet',
           customerName: '',
-          lengthFt: 5,
+          lengthFt: 10,
           lengthIn: 0,
-          widthFt: 0,
-          widthIn: 4,
-          heightFt: 4,
+          widthFt: 8,
+          widthIn: 0,
+          heightFt: 8,
           heightIn: 0,
           shutters: 2,
           shelves: 2,
-          drawers: 2,
+          drawers: 3,
           hasJali: false,
-          hasSink: false,
-          profile: '3" Sliding',
+          hasSink: true,
+          profile: 'Kitchen 45mm',
           glass: '5mm Clear',
-          colour: 'Silver',
+          colour: firstPreset ? firstPreset.colour : 'White',
+          kitchenShape: 'L-Shape',
+          kitchenPresetId: firstPreset ? firstPreset.id : 'modern-minimal',
+          kitchenDesignOptions: initialPicks,
+          kitchenSeenPresetIds: initialPicks.map(p => p.id),
+          activeDesignIndex: 0,
+          kitchenModules: [],
+          selectedModuleId: '',
+          kitchenOpenModuleIds: [],
+          kitchenIncludeOpenShelves: true,
+          kitchenDescribeText: '',
+          kitchenDescribeStatus: '',
+          qualityMode: 'ultra',
+          designNumber: 1,
+          designerViewMode: '3d',
+          showFavoritesPanel: false,
           rates: { ...defRates }
         };
+        regenerateKitchenModulesForCurrent(ui.designerState, false);
+      } else {
+        if (!ui.designerState.designNumber) ui.designerState.designNumber = 1;
+        if (ui.designerState.designerViewMode !== 'photo') ui.designerState.designerViewMode = '3d';
+        if (ui.designerState.workType === 'Kitchen Cabinet' && (!Array.isArray(ui.designerState.kitchenModules) || ui.designerState.kitchenModules.length === 0)) {
+          regenerateKitchenModulesForCurrent(ui.designerState, !Array.isArray(ui.designerState.kitchenDesignOptions) || ui.designerState.kitchenDesignOptions.length !== 3);
+        }
       }
+      if (!Array.isArray(state.favoriteDesigns)) state.favoriteDesigns = [];
       return ui.designerState;
+    }
+
+    function applyCatalogDesignToState(inp, cat) {
+      if (!inp || !cat) return;
+      const d3 = getDesigner3D();
+      inp.designNumber = cat.number;
+      inp.colour = cat.colour;
+      inp.glass = cat.glass;
+      inp.profile = cat.profile;
+      inp.handleStyle = cat.handleStyle;
+      inp.handleColorHex = cat.handleColorHex;
+      inp.ledStyle = cat.ledStyle;
+      inp.shutterStyle = cat.shutterStyle;
+      inp.countertopHex = cat.countertopHex;
+      if (cat.shutters) inp.shutters = cat.shutters;
+      if (typeof cat.shelves === 'number' && cat.shelves > 0) inp.shelves = cat.shelves;
+      if (typeof cat.drawers === 'number' && cat.drawers > 0) inp.drawers = cat.drawers;
+      if (typeof cat.hasJali === 'boolean') inp.hasJali = cat.hasJali;
+      if (inp.workType === 'Kitchen Cabinet' && cat.kitchenShape) {
+        const shapeMap = { 'l-shape': 'L-Shape', 'straight': 'Straight', 'u-shape': 'U-Shape', 'parallel': 'Parallel', 'L-Shape': 'L-Shape', 'Straight': 'Straight', 'U-Shape': 'U-Shape', 'Parallel': 'Parallel' };
+        inp.kitchenShape = shapeMap[cat.kitchenShape] || cat.kitchenShape || inp.kitchenShape || 'L-Shape';
+        regenerateKitchenModulesForCurrent(inp, false);
+      }
+      if (d3 && typeof d3.getDefaultRates === 'function') {
+        const rDef = d3.getDefaultRates(inp.profile, inp.glass);
+        if (!inp.rates) inp.rates = { ...rDef };
+        inp.rates.aluminiumPerFt = rDef.aluminiumPerFt;
+        inp.rates.glassPerSqFt = rDef.glassPerSqFt;
+      }
+    }
+
+    function renderSelectedCabinetInspectorHtml(inp, isPublic) {
+      if (isPublic || !inp || inp.workType !== 'Kitchen Cabinet') return '';
+      const mods = Array.isArray(inp.kitchenModules) ? inp.kitchenModules : [];
+      const mod = mods.find(m => m.id === inp.selectedModuleId);
+      if (!mod) {
+        return `<div class="rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs text-sec text-center leading-relaxed">👆 ${L('Tap any cabinet, drawer, or glass door in 3D to Open/Close, Resize, Move, or Delete.', '3D میں کسی بھی کیبنٹ، دراز یا گلاس ڈور پر کلک کر کے کھولیں، بند کریں، سائز بدلیں یا ڈیلیٹ کریں۔')}</div>`;
+      }
+      const isOpen = Array.isArray(inp.kitchenOpenModuleIds) && inp.kitchenOpenModuleIds.includes(mod.id);
+      const types = [
+        ['base_shutter', 'Base Shutter'],
+        ['drawer_stack', 'Drawer Stack'],
+        ['sink', 'Sink Unit'],
+        ['stove', 'Stove Unit'],
+        ['open_shelf', 'Open Shelf'],
+        ['glass_upper', 'Glass Upper'],
+        ['plain_upper', 'Plain Upper'],
+        ['tall_unit', 'Tall Unit'],
+        ['fridge', 'Fridge Space']
+      ];
+      return `
+        <div class="rounded-2xl bg-cyan-500/15 border border-cyan-400/45 p-3.5 sm:p-3 space-y-3 sm:space-y-2 text-xs">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-2">
+            <div class="min-w-0">
+              <span class="font-extrabold text-cyan-200">${esc(mod.label)}</span>
+              <span class="text-[11px] text-sec ml-1.5">(${esc(mod.wall)} wall · ${mod.widthIn.toFixed(1)}" × ${mod.heightIn.toFixed(1)}" × ${mod.depthIn.toFixed(1)}")</span>
+            </div>
+            <div class="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-1.5 shrink-0">
+              <button type="button" data-action="kitchen-toggle-selected-open" class="min-h-[42px] sm:min-h-[32px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg bg-cyan-500 text-slate-950 text-xs sm:text-[11px] font-extrabold cursor-pointer flex items-center justify-center">${isOpen ? 'Close Door' : 'Open Door'}</button>
+              <button type="button" data-action="kitchen-delete-selected" class="min-h-[42px] sm:min-h-[32px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg bg-rose-600 text-white text-xs sm:text-[11px] font-extrabold cursor-pointer flex items-center justify-center">🗑 Delete</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 sm:gap-1.5">
+            <button type="button" data-action="kitchen-resize-w-minus" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">W -3"</button>
+            <button type="button" data-action="kitchen-resize-w-plus" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">W +3"</button>
+            <button type="button" data-action="kitchen-resize-h-minus" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">H -2"</button>
+            <button type="button" data-action="kitchen-resize-h-plus" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">H +2"</button>
+            <button type="button" data-action="kitchen-move-left" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">← Move</button>
+            <button type="button" data-action="kitchen-move-right" class="min-h-[42px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg glass-card text-xs sm:text-[11px] font-bold cursor-pointer flex items-center justify-center">Move →</button>
+            <select id="kitchen-selected-type-sel" class="col-span-3 sm:col-span-1 min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg glass-input text-xs sm:text-[11px] font-semibold">
+              ${types.map(([val, lbl]) => `<option value="${esc(val)}" ${mod.type === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateSelectedInspectorDom() {
+      const box = document.getElementById('kitchen-selected-inspector');
+      if (box) {
+        box.innerHTML = renderSelectedCabinetInspectorHtml(ensureDesignerState(), false);
+      }
     }
 
     let lastMounted3DContainer = null;
@@ -12528,16 +12794,28 @@ ${oTag}/html>`;
       }
       const el = document.getElementById(targetId);
       if (!el) return;
-      const input = isPublic ? ui.publicDesignView.record.input : ensureDesignerState();
+      const baseInput = isPublic ? ui.publicDesignView.record.input : ensureDesignerState();
+      const inputWithCallbacks = Object.assign({}, baseInput, {
+        renderStyle: (!isPublic && baseInput.designerViewMode === 'photo') ? 'photo' : '3d',
+        onSelectModule: (modId, isOpen) => {
+          const targetObj = isPublic ? ui.publicDesignView.record.input : ensureDesignerState();
+          if (!Array.isArray(targetObj.kitchenOpenModuleIds)) targetObj.kitchenOpenModuleIds = [];
+          const set = new Set(targetObj.kitchenOpenModuleIds);
+          if (isOpen) set.add(modId); else set.delete(modId);
+          targetObj.kitchenOpenModuleIds = Array.from(set);
+          targetObj.selectedModuleId = modId;
+          if (!isPublic) updateSelectedInspectorDom();
+        }
+      });
       if (lastMounted3DContainer && lastMounted3DContainer !== el) {
         try { d3.disposeScene(lastMounted3DContainer); } catch (e) {}
         lastMounted3DContainer = null;
       }
       try {
         if (lastMounted3DContainer === el && el.querySelector('canvas')) {
-          d3.updateScene(el, input);
+          d3.updateScene(el, inputWithCallbacks);
         } else {
-          d3.mountScene(el, input);
+          d3.mountScene(el, inputWithCallbacks);
           lastMounted3DContainer = el;
         }
       } catch (err) {
@@ -12550,14 +12828,18 @@ ${oTag}/html>`;
       if (!d3) return null;
       const inp = ensureDesignerState();
       const calc = d3.calculateDesign(inp);
+      const activePreset = d3.findPreset ? d3.findPreset(inp.kitchenPresetId) : null;
       const id = ui.designerEditId || ('des_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      const cleanInput = JSON.parse(JSON.stringify(inp));
+      delete cleanInput.onSelectModule;
       const rec = {
         id,
         customerName: (inp.customerName || 'Walk-in Customer').trim(),
         workType: inp.workType,
+        designName: inp.workType === 'Kitchen Cabinet' && activePreset ? `${inp.kitchenShape || 'L-Shape'} · ${activePreset.name}` : inp.workType,
         sizeLabel: `${calc.lengthDisplay} × ${calc.widthDisplay} × ${calc.heightDisplay}`,
         totalPrice: calc.totalPrice,
-        input: JSON.parse(JSON.stringify(inp)),
+        input: cleanInput,
         calculation: JSON.parse(JSON.stringify(calc)),
         updatedAt: Date.now()
       };
@@ -12588,7 +12870,7 @@ ${oTag}/html>`;
             workshopName: state.settings?.shopName || 'Warsha Aluminium',
             workshopPhone: state.settings?.shopMobile || state.settings?.ownerMobile || '',
             customerName: rec.customerName,
-            workType: rec.workType,
+            workType: rec.designName || rec.workType,
             sizeLabel: rec.sizeLabel,
             totalPrice: rec.totalPrice,
             input: rec.input,
@@ -12602,7 +12884,7 @@ ${oTag}/html>`;
             await navigator.clipboard.writeText(shareUrl);
           }
         } catch (e) {}
-        toast(L('3D Link created & copied ✓ No login needed to view!', 'تم إنشاء ونسخ رابط 3D ✓ يعمل بدون تسجيل دخول!'), 'success');
+        toast(L('3D Link created & copied ✓ No login needed to view or open cabinets!', 'تم إنشاء ونسخ رابط 3D ✓ يعمل بدون تسجيل دخول!'), 'success');
         return shareUrl;
       } catch (err) {
         toast(L('Could not publish 3D link: ', 'تعذر نشر الرابط: ') + (err?.message || err), 'error');
@@ -12617,17 +12899,15 @@ ${oTag}/html>`;
       const rec = saveCurrentDesignRecord();
       if (!rec) return;
       let link = ui.designerSharedLink && ui.designerSharedLink.includes(rec.id) ? ui.designerSharedLink : '';
-      if (!link) {
-        link = await shareDesigner3DLink(rec);
-      }
+      if (!link) link = await shareDesigner3DLink(rec);
       if (!link) link = `${window.location.origin}/view/${rec.id}`;
       const msg = [
-        `*${state.settings?.shopName || 'Warsha Aluminium'} — 3D Aluminium Design*`,
+        `*${state.settings?.shopName || 'Warsha Aluminium'} — Interactive 3D Design*`,
+        `Design: ${rec.designName || rec.workType}`,
         `Customer: ${rec.customerName}`,
-        `Work: ${rec.workType}`,
         `Size: ${rec.sizeLabel}`,
         `Total Price: ${fmtRs(rec.totalPrice)}`,
-        `View Interactive 3D Design: ${link}`
+        `Open Interactive 3D (Click Cabinets to Open!): ${link}`
       ].join('\n');
       window.location.href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
     }
@@ -12641,6 +12921,7 @@ ${oTag}/html>`;
       }
       const inp = ensureDesignerState();
       const calc = d3.calculateDesign(inp);
+      const preset = d3.findPreset ? d3.findPreset(inp.kitchenPresetId) : null;
       const canvasEl = document.getElementById('designer-3d-canvas');
       const snapData = d3.captureSnapshot(canvasEl || undefined);
       const { jsPDF } = libs;
@@ -12652,111 +12933,322 @@ ${oTag}/html>`;
       doc.rect(0, 0, pageW, 24, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(14);
+      doc.setFontSize(13.5);
       doc.text(`${state.settings?.shopName || 'Warsha Aluminium'} — AI Aluminium Designer`, ml, 11);
-      doc.setFontSize(9);
+      doc.setFontSize(8.5);
       doc.setFont('helvetica', 'normal');
-      doc.text(`Customer: ${inp.customerName || 'Walk-in Customer'}   |   Work: ${inp.workType}   |   Profile: ${inp.profile}`, ml, 18);
-      y = 30;
+      const titleMeta = inp.workType === 'Kitchen Cabinet'
+        ? `Customer: ${inp.customerName || 'Walk-in'} | ${inp.kitchenShape || 'L-Shape'} Kitchen | ${preset ? preset.name : ''} | ${inp.colour}`
+        : `Customer: ${inp.customerName || 'Walk-in'} | Work: ${inp.workType} | Profile: ${inp.profile}`;
+      doc.text(titleMeta, ml, 18);
+      y = 29;
 
-      // 3D Snapshot
       if (snapData && snapData.startsWith('data:image')) {
         try {
-          doc.addImage(snapData, 'PNG', ml, y, 108, 64);
+          // Preserve exact 4K aspect ratio inside PDF with zero downsampling/blur
+          let drawW = 112, drawH = 66;
+          if (canvasEl && canvasEl.clientWidth > 0 && canvasEl.clientHeight > 0) {
+            const asp = canvasEl.clientWidth / canvasEl.clientHeight;
+            drawH = Math.min(66, 112 / asp);
+            drawW = drawH * asp;
+            if (drawW > 112) { drawW = 112; drawH = drawW / asp; }
+          }
+          const ox = ml + (112 - drawW) / 2;
+          const oy = y + (66 - drawH) / 2;
+          doc.addImage(snapData, 'PNG', ox, oy, drawW, drawH, undefined, 'NONE');
         } catch (e) {}
       }
-      // Specs box next to 3D snapshot
       doc.setFillColor(248, 250, 252);
       doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(ml + 112, y, 74, 64, 2.5, 2.5, 'FD');
+      doc.roundedRect(ml + 115, y, 71, 66, 2.5, 2.5, 'FD');
       doc.setTextColor(15, 23, 42);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text('Design Specifications', ml + 116, y + 7);
+      doc.setFontSize(9.5);
+      doc.text('Specifications', ml + 119, y + 7);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      const specLines = [
-        `Length: ${calc.lengthDisplay} (${calc.totalLengthIn.toFixed(1)}")`,
-        `Width/Depth: ${calc.widthDisplay} (${calc.totalWidthIn.toFixed(1)}")`,
-        `Height: ${calc.heightDisplay} (${calc.totalHeightIn.toFixed(1)}")`,
-        `Shutters: ${calc.shutters}`,
-        `Glass: ${inp.glass}`,
-        `Colour: ${inp.colour}`,
-        `Top/Bot Frame: ${calc.topFrameIn.toFixed(2)}"`,
-        `Vertical Side: ${calc.verticalSideIn.toFixed(2)}"`,
-        `Shutter: ${calc.shutterWidthIn.toFixed(2)}" x ${calc.shutterHeightIn.toFixed(2)}"`,
-        `Glass Cut: ${calc.glassWidthIn.toFixed(2)}" x ${calc.glassHeightIn.toFixed(2)}"`
-      ];
-      specLines.forEach((ln, idx) => doc.text(ln, ml + 116, y + 14 + idx * 4.8));
-      y += 70;
+      doc.setFontSize(8);
+      const specLines = inp.workType === 'Kitchen Cabinet'
+        ? [
+            `Shape: ${inp.kitchenShape || 'L-Shape'}`,
+            `Length: ${calc.lengthDisplay}`,
+            `Width: ${calc.widthDisplay}`,
+            `Height: ${calc.heightDisplay}`,
+            `Modules: ${calc.moduleCount || 0} units`,
+            `Colour: ${inp.colour}`,
+            `Countertop: ${preset ? preset.countertopName : 'Quartz'}`,
+            `Aluminium: ${calc.totalAluminiumFtGross.toFixed(2)} ft`,
+            `Glass: ${calc.totalGlassSqFt.toFixed(2)} sq.ft`,
+            `Countertop Area: ${(calc.countertopSqFt || 0).toFixed(1)} sq.ft`
+          ]
+        : [
+            `Length: ${calc.lengthDisplay}`,
+            `Width/Depth: ${calc.widthDisplay}`,
+            `Height: ${calc.heightDisplay}`,
+            `Shutters: ${calc.shutters}`,
+            `Glass: ${inp.glass}`,
+            `Colour: ${inp.colour}`,
+            `Top/Bot: ${calc.topFrameIn.toFixed(2)}"`,
+            `Vertical: ${calc.verticalSideIn.toFixed(2)}"`,
+            `Shutter: ${calc.shutterWidthIn.toFixed(2)}" x ${calc.shutterHeightIn.toFixed(2)}"`,
+            `Glass Cut: ${calc.glassWidthIn.toFixed(2)}" x ${calc.glassHeightIn.toFixed(2)}"`
+          ];
+      specLines.forEach((ln, idx) => doc.text(ln, ml + 119, y + 14 + idx * 5));
+      y += 72;
 
-      // Cutting List Table
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text('Cutting List (Exact Formula + 5% Wastage)', ml, y);
-      y += 4;
-      doc.setFillColor(241, 245, 249);
-      doc.rect(ml, y, cw, 6, 'F');
-      doc.setFontSize(7.5);
-      doc.text('Part', ml + 2, y + 4);
-      doc.text('Qty', ml + 48, y + 4);
-      doc.text('Length', ml + 62, y + 4);
-      doc.text('Width', ml + 84, y + 4);
-      doc.text('Total Ft', ml + 106, y + 4);
-      doc.text('Formula', ml + 125, y + 4);
-      y += 6;
-      doc.setFont('helvetica', 'normal');
-      calc.cuttingList.slice(0, 12).forEach(r => {
-        if (r.isWastage) { doc.setFillColor(254, 243, 199); doc.rect(ml, y, cw, 5.5, 'F'); doc.setFont('helvetica', 'bold'); }
-        doc.setFontSize(7);
-        doc.text(String(r.partName || '').slice(0, 26), ml + 2, y + 3.8);
-        doc.text(String(r.qty), ml + 48, y + 3.8);
-        doc.text(String(r.cuttingLengthLabel || ''), ml + 62, y + 3.8);
-        doc.text(String(r.cuttingWidthLabel || ''), ml + 84, y + 3.8);
-        doc.text(`${Number(r.linearFeetTotal || 0).toFixed(2)} ft`, ml + 106, y + 3.8);
-        doc.text(String(r.formulaNote || '').slice(0, 42), ml + 125, y + 3.8);
+      // Full Cutting List Table (auto-paginated so large kitchens never clip)
+      const drawCutHeader = () => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Cutting List (Exact Formula + 5% Wastage)', ml, y);
+        y += 3.5;
+        doc.setFillColor(241, 245, 249);
+        doc.rect(ml, y, cw, 6, 'F');
+        doc.setFontSize(7.2);
+        doc.text('Part / Cabinet', ml + 2, y + 4);
+        doc.text('Qty', ml + 64, y + 4);
+        doc.text('Length', ml + 74, y + 4);
+        doc.text('Width', ml + 100, y + 4);
+        doc.text('Ft', ml + 116, y + 4);
+        doc.text('Profile', ml + 128, y + 4);
+        y += 6;
         doc.setFont('helvetica', 'normal');
-        y += 5.5;
-      });
-      y += 5;
+      };
+      drawCutHeader();
+      for (const r of calc.cuttingList) {
+        if (y > 272) {
+          doc.addPage();
+          y = 14;
+          drawCutHeader();
+        }
+        if (r.isWastage) { doc.setFillColor(254, 243, 199); doc.rect(ml, y, cw, 5.2, 'F'); doc.setFont('helvetica', 'bold'); }
+        doc.setFontSize(6.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(String(r.partName || '').slice(0, 38), ml + 2, y + 3.6);
+        doc.text(String(r.qty), ml + 64, y + 3.6);
+        doc.text(String(r.cuttingLengthLabel || '').slice(0, 16), ml + 74, y + 3.6);
+        doc.text(String(r.cuttingWidthLabel || '').slice(0, 10), ml + 100, y + 3.6);
+        doc.text(`${Number(r.linearFeetTotal || 0).toFixed(2)}`, ml + 116, y + 3.6);
+        doc.text(String(r.profileName || '').slice(0, 26), ml + 128, y + 3.6);
+        doc.setFont('helvetica', 'normal');
+        y += 4.9;
+      }
 
-      // Material & Cost Summary
+      y += 6;
+      if (y > 205) { doc.addPage(); y = 14; }
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.5);
       doc.text('Material List & Cost Estimate', ml, y);
-      y += 4;
+      y += 3.5;
       doc.setFillColor(241, 245, 249);
       doc.rect(ml, y, cw, 6, 'F');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.4);
       doc.text('Material', ml + 2, y + 4);
       doc.text('Qty', ml + 86, y + 4);
       doc.text('Rate', ml + 120, y + 4);
       doc.text('Amount', ml + cw - 2, y + 4, { align: 'right' });
       y += 6;
       doc.setFont('helvetica', 'normal');
-      calc.materials.slice(0, 12).forEach(mat => {
-        doc.setFontSize(7.4);
-        doc.text(String(mat.name || ''), ml + 2, y + 3.8);
-        doc.text(`${mat.qty} ${mat.unit}`, ml + 86, y + 3.8);
-        doc.text(String(Math.round(mat.rate)), ml + 120, y + 3.8);
-        doc.text(fmtRs(mat.amount), ml + cw - 2, y + 3.8, { align: 'right' });
-        y += 5.2;
+      calc.materials.forEach(mat => {
+        doc.setFontSize(7.2);
+        doc.text(String(mat.name || ''), ml + 2, y + 3.6);
+        doc.text(`${mat.qty} ${mat.unit}`, ml + 86, y + 3.6);
+        doc.text(String(Math.round(mat.rate)), ml + 120, y + 3.6);
+        doc.text(fmtRs(mat.amount), ml + cw - 2, y + 3.6, { align: 'right' });
+        y += 4.9;
       });
       y += 3;
       doc.setFillColor(15, 23, 42);
       doc.roundedRect(ml, y, cw, 22, 2.5, 2.5, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
+      doc.setFontSize(8.8);
       doc.text(`Material Cost: ${fmtRs(calc.materialCost)}   |   Labour: ${fmtRs(calc.labourCost)}   |   Profit (${calc.rates.profitPercent}%): ${fmtRs(calc.profitAmount)}`, ml + 4, y + 8);
       doc.setFontSize(13);
       doc.setTextColor(245, 208, 97);
       doc.text(`TOTAL PRICE: ${fmtRs(calc.totalPrice)}`, ml + 4, y + 16.5);
 
-      const safeName = (inp.customerName || inp.workType || 'design').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const safeName = (inp.customerName || inp.workType || 'kitchen_design').replace(/[^a-zA-Z0-9_-]+/g, '_');
       doc.save(`Aluminium_Design_${safeName}.pdf`);
       toast(L('Design PDF downloaded ✓', 'تم تنزيل ملف PDF للتصميم ✓'), 'success');
+    }
+
+    async function runKitchenDescribePrompt() {
+      const d3 = getDesigner3D();
+      if (!d3) return;
+      const inp = ensureDesignerState();
+      const text = String(inp.kitchenDescribeText || '').trim();
+      if (!text) {
+        toast(L('Pehle description likhen ya Mic dabayen.', 'اكتب الوصف أولاً أو استخدم الميكروفون.'), 'info');
+        return;
+      }
+      ui.designerBusy = true;
+      inp.kitchenDescribeStatus = 'Reading your description...';
+      render();
+      let cmd = null;
+      let usedProvider = 'offline-parser';
+      try {
+        const res = await fetch('/api/kitchen-ai-parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: text,
+            workType: inp.workType || 'Kitchen Cabinet',
+            shape: inp.kitchenShape || 'L-Shape',
+            colour: inp.colour || 'White',
+            glass: inp.glass || 'Clear',
+            size: `${inp.lengthFt}'${inp.lengthIn}" x ${inp.widthFt}'${inp.widthIn}" x ${inp.heightFt}'${inp.heightIn}"`,
+            selectedModuleLabel: (inp.kitchenModules || []).find(m => m.id === inp.selectedModuleId)?.label || ''
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok && data.command) {
+            cmd = data.command;
+            usedProvider = data.provider || 'gemini-helium';
+          }
+        }
+      } catch (err) {}
+
+      if (!cmd) {
+        cmd = d3.parseKitchenPromptOffline(text);
+        usedProvider = 'offline-parser';
+      }
+
+      const low = text.toLowerCase();
+      const changes = [];
+      // Detect workType switch from prompt if AI didn't explicitly return it
+      if (!cmd.workType) {
+        if (/sliding\s*window/.test(low)) cmd.workType = 'Sliding Window';
+        else if (/casement/.test(low)) cmd.workType = 'Casement Window';
+        else if (/fixed\s*window/.test(low)) cmd.workType = 'Fixed Window';
+        else if (/ventilat/.test(low)) cmd.workType = 'Ventilation / Ventilator';
+        else if (/sliding\s*door/.test(low)) cmd.workType = 'Sliding Door';
+        else if (/hinged?\s*door/.test(low)) cmd.workType = 'Hinged Door';
+        else if (/folding\s*door|bifold|bi-fold/.test(low)) cmd.workType = 'Folding Door';
+        else if (/bathroom\s*door|washroom\s*door|pvc\s*door/.test(low)) cmd.workType = 'Bathroom Door';
+        else if (/wardrobe|almari/.test(low)) cmd.workType = 'Aluminium Wardrobe';
+        else if (/showcase|display\s*rack/.test(low)) cmd.workType = 'Showcase / Display Rack';
+        else if (/partition/.test(low)) cmd.workType = 'Partition';
+        else if (/shop\s*front|dukaan/.test(low)) cmd.workType = 'Shop Front';
+        else if (/curtain\s*wall|glass\s*front/.test(low)) cmd.workType = 'Curtain Wall / Glass Front';
+        else if (/railing|grill/.test(low)) cmd.workType = 'Aluminium Railing / Grill';
+        else if (/ladder|seeri/.test(low)) cmd.workType = 'Aluminium Ladder / Seeri';
+        else if (/mirror|dressing/.test(low)) cmd.workType = 'LED Mirror / Dressing Table';
+        else if (/office\s*table|counter/.test(low)) cmd.workType = 'Office Table / Counter';
+        else if (/mosquito|jali\s*door/.test(low)) cmd.workType = 'Mosquito Jali Door / Window';
+        else if (/skylight|roof\s*window/.test(low)) cmd.workType = 'Skylight / Roof Window';
+        else if (/bed|charpai/.test(low)) cmd.workType = 'Aluminium Bed / Charpai Frame';
+        else if (/washing|laundry/.test(low)) cmd.workType = 'Washing Area / Laundry Cabinet';
+        else if (/kitchen/.test(low)) cmd.workType = 'Kitchen Cabinet';
+      }
+      if (!cmd.glass) {
+        if (/\bmirror\b/.test(low)) cmd.glass = 'Mirror';
+        else if (/\bfrosted\b/.test(low)) cmd.glass = 'Frosted';
+        else if (/\bblue\s*glass|neela\s*sheesha\b/.test(low)) cmd.glass = 'Blue';
+        else if (/\bgreen\s*glass|hara\s*sheesha\b/.test(low)) cmd.glass = 'Green';
+        else if (/\bblack\s*glass|kala\s*sheesha\b/.test(low)) cmd.glass = 'Black';
+        else if (/\bbronze\s*glass\b/.test(low)) cmd.glass = 'Bronze';
+        else if (/\bclear\s*glass|saaf\s*sheesha\b/.test(low)) cmd.glass = 'Clear';
+      }
+      if (!cmd.shutters) {
+        const sm = low.match(/(\d)\s*(shutter|pala|palay|door|panel)/);
+        if (sm) cmd.shutters = Math.max(1, Math.min(8, Number(sm[1])));
+      }
+      if (cmd.hasJali === undefined && /\bjali|mesh|mosquito\b/.test(low)) {
+        cmd.hasJali = !/(bina|no|without|mat)\s*(jali|mesh)/.test(low);
+      }
+
+      if (cmd.workType && cmd.workType !== inp.workType && d3.WORK_TYPES.includes(cmd.workType)) {
+        inp.workType = cmd.workType;
+        if (typeof d3.getDefaultDimensionsForWorkType === 'function') {
+          const def = d3.getDefaultDimensionsForWorkType(cmd.workType);
+          inp.lengthFt = def.lengthFt; inp.lengthIn = 0;
+          inp.widthFt = def.widthFt; inp.widthIn = 0;
+          inp.heightFt = def.heightFt; inp.heightIn = 0;
+          inp.shutters = def.shutters;
+          inp.profile = def.profile;
+          inp.hasJali = def.hasJali;
+        }
+        changes.push(`Work Type → ${cmd.workType}`);
+      }
+      if (cmd.colour && cmd.colour !== inp.colour) {
+        inp.colour = cmd.colour;
+        changes.push(`Colour → ${cmd.colour}`);
+      }
+      if (cmd.glass && cmd.glass !== inp.glass && d3.GLASS_OPTIONS && d3.GLASS_OPTIONS[cmd.glass]) {
+        inp.glass = cmd.glass;
+        changes.push(`Glass → ${cmd.glass}`);
+      }
+      if (cmd.shutters && cmd.shutters !== inp.shutters) {
+        inp.shutters = Math.max(1, Math.min(8, Number(cmd.shutters)));
+        changes.push(`Shutters → ${inp.shutters}`);
+      }
+      if (typeof cmd.hasJali === 'boolean' && cmd.hasJali !== inp.hasJali) {
+        inp.hasJali = cmd.hasJali;
+        changes.push(`Jali → ${cmd.hasJali ? 'ON' : 'OFF'}`);
+      }
+
+      if (inp.workType === 'Kitchen Cabinet') {
+        const preset = d3.findPreset(inp.kitchenPresetId);
+        const totalL = Math.max(60, (Number(inp.lengthFt) || 0) * 12 + (Number(inp.lengthIn) || 0));
+        const totalW = Math.max(48, (Number(inp.widthFt) || 0) * 12 + (Number(inp.widthIn) || 0));
+        const totalH = Math.max(72, (Number(inp.heightFt) || 0) * 12 + (Number(inp.heightIn) || 0));
+        const result = d3.applyKitchenCommand(
+          {
+            shape: inp.kitchenShape || 'L-Shape',
+            lengthIn: totalL,
+            widthIn: totalW,
+            heightIn: totalH,
+            colour: inp.colour,
+            preset,
+            modules: inp.kitchenModules || [],
+            selectedModuleId: inp.selectedModuleId,
+            includeOpenShelves: inp.kitchenIncludeOpenShelves
+          },
+          cmd
+        );
+        inp.kitchenShape = result.shape;
+        inp.colour = result.colour;
+        inp.kitchenModules = result.modules;
+        inp.kitchenIncludeOpenShelves = result.includeOpenShelves;
+        inp.selectedModuleId = result.selectedModuleId;
+        if (result.changes.length) changes.push(...result.changes);
+      }
+
+      const changeSummary = changes.length ? changes.join(' · ') : 'No direct change detected — try mentioning Work Type, Colour, Glass, Shutter count, Drawer, Sink, or Tall Unit.';
+      inp.kitchenDescribeStatus = `${usedProvider === 'offline-parser' ? 'Applied (Built-in Urdu/English parser)' : 'AI Applied'}: ${changeSummary}`;
+      ui.designerBusy = false;
+      render();
+      toast(changes.length ? `3D Updated: ${changeSummary}` : 'Try words like Sliding Window, Wardrobe, Black, Bronze Glass, 3 Shutter', changes.length ? 'success' : 'info');
+    }
+
+    function startKitchenMicInput() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        toast('Voice input is not supported in this browser. Please type in the box.', 'error');
+        return;
+      }
+      const inp = ensureDesignerState();
+      try {
+        const rec = new SR();
+        rec.lang = 'ur-PK';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        toast('🎤 Listening... Speak in Urdu / Roman Urdu / English', 'info');
+        rec.onresult = (ev) => {
+          const spoken = ev.results?.[0]?.[0]?.transcript || '';
+          if (spoken) {
+            inp.kitchenDescribeText = (inp.kitchenDescribeText ? inp.kitchenDescribeText + ', ' : '') + spoken;
+            render();
+            toast('Voice captured ✓ Press "Bana Do" to update 3D!', 'success');
+          }
+        };
+        rec.onerror = () => toast('Could not hear voice. Please check Mic permission.', 'error');
+        rec.start();
+      } catch (e) {
+        toast('Mic could not start.', 'error');
+      }
     }
 
     function renderDesigner() {
@@ -12766,138 +13258,316 @@ ${oTag}/html>`;
       }
       const inp = ensureDesignerState();
       const calc = d3.calculateDesign(inp);
+      const isKitchen = inp.workType === 'Kitchen Cabinet';
       const savedList = Array.isArray(state.aluminumDesigns) ? state.aluminumDesigns : [];
       const workTypes = d3.WORK_TYPES || [];
       const profileKeys = Object.keys(d3.PROFILE_SPECS || {});
-      const glassKeys = Object.keys(d3.GLASS_OPTIONS || {});
+      const glassKeys = ['Clear', 'Bronze', 'Black', 'Blue', 'Frosted', 'Mirror', 'Green'];
+      const allGlassKeys = Object.keys(d3.GLASS_OPTIONS || {});
       const colourKeys = Object.keys(d3.COLOUR_FINISHES || {});
-      const isKitchenOrWardrobe = inp.workType === 'Kitchen Cabinet' || inp.workType === 'Aluminium Wardrobe';
-      const isWindowOrVent = inp.workType === 'Sliding Window' || inp.workType === 'Casement Window' || inp.workType === 'Ventilation';
+      const allColours = d3.KITCHEN_COLOURS || [];
+      const kitchenShapes = d3.KITCHEN_SHAPES || [];
+      const designOptions = Array.isArray(inp.kitchenDesignOptions) ? inp.kitchenDesignOptions : [];
+      const activePreset = d3.findPreset ? d3.findPreset(inp.kitchenPresetId) : null;
+      const isWindowOrVent = ['Sliding Window', 'Casement Window', 'Fixed Window', 'Ventilation / Ventilator', 'Ventilation', 'Sliding Door', 'Mosquito Jali Door / Window'].includes(inp.workType);
+      const showShutterPills = ['Sliding Window', 'Sliding Door', 'Casement Window', 'Fixed Window', 'Folding Door', 'Aluminium Wardrobe', 'Partition', 'Shop Front', 'Hinged Door'].includes(inp.workType);
+
+      const activeCatDesign = (d3.getDesignAt && d3.getDesignAt(inp.workType, inp.designNumber || 1)) || null;
+      const catalogTotal = d3.CATALOG_TOTAL || 120;
+      const curDesignNum = activeCatDesign ? activeCatDesign.number : Math.max(1, Math.min(catalogTotal, Number(inp.designNumber) || 1));
+      const favList = Array.isArray(state.favoriteDesigns) ? state.favoriteDesigns : [];
+      const curFavId = activeCatDesign ? activeCatDesign.id : `${inp.workType}-${curDesignNum}`;
+      const isCurFav = favList.some(f => f && f.id === curFavId);
+      const isPhotoMode = inp.designerViewMode === 'photo';
 
       return `
-        <div class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h1 class="text-xl font-extrabold">📐 ${L('AI Aluminium Designer', 'مصمم الألمنيوم ثلاثي الأبعاد')}</h1>
-              <p class="text-xs text-sec">${L('Interactive 3D diagram + fixed cutting formulas + 5% wastage + price estimate.', 'تصميم ثلاثي الأبعاد تفاعلي مع حسابات القص الدقيقة وهامش هدر 5%.')}</p>
+        <div class="dk-designer-scope space-y-3 sm:space-y-3.5 pb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div class="min-w-0">
+              <h1 class="text-base sm:text-lg font-extrabold leading-tight">📐 ${L('AI Aluminium Designer', 'مصمم الألمنيوم ثلاثي الأبعاد')}</h1>
             </div>
-            <button type="button" data-nav="home" class="h-9 px-3 rounded-xl glass-card text-xs font-semibold cursor-pointer">${L('Home', 'الرئيسية')}</button>
+            <button type="button" data-nav="home" class="min-h-[38px] sm:min-h-[34px] px-3.5 rounded-xl glass-card text-xs font-semibold cursor-pointer inline-flex items-center justify-center shrink-0">${L('Home', 'الرئيسية')}</button>
           </div>
 
-          <!-- 1) LIVE 3D VIEWER -->
-          <section class="glass-card rounded-3xl p-3 space-y-2.5">
-            <div class="flex items-center justify-between gap-2 px-1">
-              <div class="text-xs font-bold text-cyan-300">${esc(inp.workType)} · ${esc(calc.lengthDisplay)} × ${esc(calc.heightDisplay)} · ${esc(inp.colour)}</div>
-              <button type="button" data-action="designer-reset-camera" class="px-2.5 h-8 rounded-lg glass-card text-[11px] font-bold cursor-pointer">↺ ${L('Reset View', 'إعادة ضبط')}</button>
+          <!-- TOP: SINGLE LARGE INTERACTIVE 3D / PHOTO VIEWER (ONLY [3D] [Photo] IN TOP RIGHT CORNER) -->
+          <section class="rounded-3xl overflow-hidden border ${isPhotoMode ? 'border-amber-300/40' : 'border-white/15'} bg-[#ede8df] shadow-xl relative">
+            <div class="absolute top-3 right-3 z-20 inline-flex items-center rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/20 p-1 gap-1 shadow-lg" role="group" aria-label="View Mode">
+              <button type="button" data-designer-view-mode="3d" class="min-h-[34px] px-3 rounded-lg text-xs font-extrabold cursor-pointer transition whitespace-nowrap ${!isPhotoMode ? 'bg-cyan-400 text-slate-950 shadow' : 'text-white/85 hover:text-white'}">3D</button>
+              <button type="button" data-designer-view-mode="photo" class="min-h-[34px] px-3 rounded-lg text-xs font-extrabold cursor-pointer transition whitespace-nowrap ${isPhotoMode ? 'bg-amber-400 text-slate-950 shadow' : 'text-white/85 hover:text-white'}">📷 Photo</button>
             </div>
-            <div id="designer-3d-canvas" class="w-full h-[320px] sm:h-[380px] rounded-2xl overflow-hidden bg-slate-900 border border-white/15 relative"></div>
-            <div class="text-[11px] text-sec text-center">${L('Drag to rotate · Pinch/Scroll to zoom · Labels show Length × Width in inches', 'اسحب للتدوير · كبّر للتفاصيل · المقاسات بالبوصة')}</div>
+            <div id="designer-3d-canvas" class="w-full h-[380px] sm:h-[520px] relative transition-[filter] duration-300 ${isPhotoMode ? 'contrast-[1.06] saturate-[1.08]' : ''}"></div>
           </section>
 
-          <!-- 2) INPUTS -->
-          <section class="glass-card rounded-3xl p-4 space-y-3">
-            <h2 class="text-sm font-extrabold">1. ${L('Design Measurements & Options', 'المقاسات والمواصفات')}</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <!-- CONTROLS BELOW THE 3D / PHOTO DIAGRAM -->
+          <section class="glass-card rounded-2xl p-3 sm:p-3.5 space-y-2.5 border border-amber-400/20">
+            <!-- Row 1: Single clean control line -->
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-2 min-w-0 mr-1">
+                <span class="px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-black tracking-wide whitespace-nowrap">Design ${curDesignNum} / ${catalogTotal}</span>
+                <span class="text-xs sm:text-sm font-extrabold truncate max-w-[200px] sm:max-w-[260px]">${esc(activeCatDesign ? activeCatDesign.name : inp.workType)}</span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" data-design-nav="prev" class="min-h-[36px] px-2.5 rounded-xl glass-card border border-white/15 text-xs font-bold cursor-pointer hover:bg-white/10 whitespace-nowrap">◀ Prev</button>
+                <button type="button" data-design-nav="next" class="min-h-[36px] px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer shadow whitespace-nowrap">Next Design ▶</button>
+                <button type="button" data-action="designer-toggle-fav" class="min-h-[36px] px-2.5 rounded-xl border text-xs font-extrabold cursor-pointer whitespace-nowrap ${isCurFav ? 'bg-rose-500/25 border-rose-400 text-rose-200' : 'glass-card border-white/15 text-amber-200'}">${isCurFav ? '★ Saved' : '☆ Favourite'}</button>
+                <button type="button" data-action="designer-toggle-fav-panel" class="min-h-[36px] px-2.5 rounded-xl glass-card border border-white/15 text-xs font-bold cursor-pointer whitespace-nowrap">♥ Favourites (${favList.length})</button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="min-h-[34px] px-2.5 rounded-lg ${isPhotoMode ? 'bg-amber-400' : 'bg-cyan-400'} text-slate-950 text-[11px] font-extrabold inline-flex items-center whitespace-nowrap">${isPhotoMode ? '📷 Photo View' : '3D View'}</span>
+                <div class="inline-flex items-center rounded-xl bg-slate-900/80 border border-white/15 p-0.5 gap-0.5" role="group" aria-label="3D Quality">
+                  ${[['low', 'Low'], ['medium', 'Medium'], ['ultra', '4K Ultra']].map(([qm, ql]) => `
+                    <button type="button" data-quality-mode="${qm}" class="min-h-[32px] px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer whitespace-nowrap ${(inp.qualityMode || 'ultra') === qm ? 'bg-amber-400 text-slate-950 shadow' : 'text-sec hover:text-white'}">${ql}</button>
+                  `).join('')}
+                </div>
+                <button type="button" data-action="kitchen-open-all" class="min-h-[34px] px-2.5 rounded-xl bg-emerald-600/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center whitespace-nowrap">Open / Close All</button>
+                <button type="button" data-action="designer-reset-camera" class="min-h-[34px] px-2.5 rounded-xl glass-card text-[11px] font-bold cursor-pointer inline-flex items-center justify-center whitespace-nowrap">↺ ${L('Reset', 'إعادة ضبط')}</button>
+              </div>
+            </div>
+
+            <div class="text-[11px] text-cyan-300/90 font-semibold px-0.5">
+              ${isKitchen
+                ? `${esc(inp.kitchenShape || 'L-Shape')} Kitchen · ${esc(calc.lengthDisplay)} × ${esc(calc.widthDisplay)} × ${esc(calc.heightDisplay)}`
+                : `${esc(inp.workType)} · ${esc(calc.lengthDisplay)} × ${esc(calc.heightDisplay)} · ${esc(inp.colour)} · ${esc(inp.glass)}`}
+              ${activeCatDesign ? ` · ${esc(activeCatDesign.profile)} · ${esc(activeCatDesign.handleLabel)} · ${esc(activeCatDesign.ledLabel)}` : ''}
+            </div>
+
+            ${inp.showFavoritesPanel ? `
+              <div class="pt-2 border-t border-white/10">
+                ${favList.length === 0
+                  ? `<div class="text-[11px] text-sec py-2 text-center">No favourites saved yet. Click ☆ Favourite on any design to save it for customers.</div>`
+                  : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
+                      ${favList.map(f => {
+                        const swCol = allColours.find(c => c.id === f.colour);
+                        return `
+                        <div class="flex items-center gap-2.5 rounded-xl bg-white/5 border border-white/10 p-2">
+                          <span class="w-10 h-10 rounded-xl shrink-0 border border-white/25" style="background:${swCol ? swCol.swatch : '#e6dfd3'}"></span>
+                          <div class="min-w-0 flex-1">
+                            <div class="text-[11px] font-extrabold truncate">${esc(f.name)}</div>
+                            <div class="text-[10px] text-sec truncate">${esc(f.workType)} · #${f.designNumber || 1} · ${esc(f.colour || '')}</div>
+                            <div class="flex items-center gap-1.5 mt-1">
+                              <button type="button" data-load-fav-id="${esc(f.id)}" class="px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-[10px] font-bold cursor-pointer">Load</button>
+                              <button type="button" data-del-fav-id="${esc(f.id)}" class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/30 text-rose-200 text-[10px] font-bold cursor-pointer">Remove</button>
+                            </div>
+                          </div>
+                        </div>
+                      `;}).join('')}
+                    </div>`}
+              </div>
+            ` : ''}
+          </section>
+
+          <!-- WORK TYPE, SHUTTERS & COLOURS (BELOW 3D CONTROLS) -->
+          <section class="glass-card rounded-3xl p-3 sm:p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <label class="text-xs font-extrabold text-cyan-300 shrink-0">🔧 Work Type (22):</label>
+              <select data-designer-field="workType" class="flex-1 min-h-[42px] sm:h-10 px-3 rounded-xl glass-input text-sm sm:text-xs font-bold">
+                ${workTypes.map(w => `<option value="${esc(w)}" ${inp.workType === w ? 'selected' : ''}>${esc(w)} (120 Designs)</option>`).join('')}
+              </select>
+            </div>
+
+            <!-- SHUTTER QUICK PILLS (FOR WINDOWS, DOORS, WARDROBE, ETC.) -->
+            ${showShutterPills ? `
+              <div class="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                <span class="text-[11px] font-bold text-sec">Shutters / Panels:</span>
+                ${(inp.workType === 'Hinged Door' ? [1, 2] : inp.workType === 'Folding Door' ? [3, 4, 5, 6] : [2, 3, 4]).map(cnt => `
+                  <button type="button" data-quick-shutters="${cnt}" class="min-h-[36px] px-3 rounded-xl border text-[11px] font-extrabold cursor-pointer ${Number(inp.shutters) === cnt ? 'bg-amber-400 border-amber-300 text-slate-950' : 'glass-card border-white/15 text-sec'}">${cnt} ${inp.workType === 'Partition' ? 'Bay' : 'Shutter'}</button>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            <!-- ALL ALUMINIUM COLOUR SWATCHES (RECOLOURS ENTIRE 3D MODEL!) -->
+            <div class="space-y-1.5 pt-0.5">
+              <div class="text-[10px] font-bold text-sec uppercase tracking-wider px-0.5">Aluminium Colour (Full 3D):</div>
+              <div class="flex overflow-x-auto gap-1.5 pb-1 dk-designer-scroll">
+                ${allColours.map(col => `
+                  <button type="button" data-kitchen-colour="${esc(col.id)}" class="min-h-[38px] px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${inp.colour === col.id ? 'bg-cyan-500/25 border-cyan-300 text-white' : 'glass-card border-white/15 text-sec'}">
+                    <span class="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0" style="background:${col.swatch}"></span>
+                    <span>${esc(col.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- ALL GLASS COLOUR SWATCHES -->
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span class="text-[10px] font-bold text-sec uppercase tracking-wider mr-1">Glass:</span>
+              ${glassKeys.map(gk => {
+                const swMap = { Clear: '#cfeaff', Bronze: '#8b6239', Black: '#161b22', Blue: '#3b82c4', Frosted: '#e6eff5', Mirror: '#cbd5e1', Green: '#2f8f76' };
+                const active = inp.glass === gk || (gk === 'Clear' && inp.glass === '5mm Clear') || (gk === 'Bronze' && inp.glass === '5mm Bronze');
+                return `
+                  <button type="button" data-quick-glass="${esc(gk)}" class="min-h-[34px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${active ? 'bg-emerald-500/25 border-emerald-300 text-white' : 'glass-card border-white/15 text-sec'}">
+                    <span class="w-3 h-3 rounded-full border border-white/50 shrink-0" style="background:${swMap[gk]}"></span>
+                    <span>${esc(gk)}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            ${isKitchen
+              ? `<div id="kitchen-selected-inspector">${renderSelectedCabinetInspectorHtml(inp, false)}</div>`
+              : `<div class="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] sm:text-xs text-sec text-center">👆 Tap any Shutter, Door, Drawer, Gate, or Vent in 3D to Open / Close · Drag to rotate · Pinch to zoom</div>`}
+          </section>
+
+          <!-- 2) AI DESCRIBE BOX (ALWAYS VISIBLE FOR ALL 22 WORK TYPES!) -->
+          <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-3 border border-cyan-400/35">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <h2 class="text-sm font-extrabold">🗣️ Apni Marzi Se Batayen — Yahan Likhen...</h2>
+              <span class="text-[10px] font-bold text-cyan-300">Roman Urdu / اردو / English</span>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-2">
+              <textarea id="kitchen-describe-input" rows="2" placeholder="${isKitchen ? 'Jaise: Left side pe 2 drawer bana do, beech me sink rakh do, right corner pe tall unit, upar glass wale 2 cabinet' : 'Jaise: Matte black sliding window 3 shutter with blue glass, ya Walnut wardrobe 3 door bana do'}" class="flex-1 min-h-[76px] sm:min-h-0 p-3 sm:p-2.5 rounded-xl glass-input text-sm sm:text-xs leading-relaxed resize-none">${esc(inp.kitchenDescribeText || '')}</textarea>
+              <div class="grid grid-cols-2 sm:flex sm:flex-col gap-2 sm:gap-1.5 shrink-0">
+                <button type="button" data-action="kitchen-mic" class="min-h-[46px] sm:min-h-[40px] sm:w-14 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm sm:text-base font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 sm:px-0" title="Speak"><span>🎤</span><span class="sm:hidden text-xs font-extrabold">Speak</span></button>
+                <button type="button" data-action="kitchen-apply-describe" ${ui.designerBusy ? 'disabled' : ''} class="min-h-[46px] sm:min-h-[40px] px-4 sm:px-3.5 rounded-xl btn-primary-grad text-xs sm:text-[11px] font-extrabold cursor-pointer inline-flex items-center justify-center">${ui.designerBusy ? '...' : 'Bana Do'}</button>
+              </div>
+            </div>
+            ${inp.kitchenDescribeStatus ? `<div class="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-emerald-300 leading-snug">${esc(inp.kitchenDescribeStatus)}</div>` : ''}
+            ${isKitchen ? `
+              <div class="flex flex-wrap gap-2 sm:gap-1.5 pt-0.5">
+                <button type="button" data-kitchen-quick="drawer" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Drawer Add Karo</button>
+                <button type="button" data-kitchen-quick="tall" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Tall Unit</button>
+                <button type="button" data-kitchen-quick="open_shelf" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Open Shelf</button>
+                <button type="button" data-kitchen-quick="sink" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Sink Yahan Rakho</button>
+                <button type="button" data-kitchen-quick="stove" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Stove Yahan Rakho</button>
+                <button type="button" data-kitchen-quick="glass_upper" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Glass Cabinet</button>
+                <button type="button" data-kitchen-quick="fridge" class="min-h-[40px] sm:min-h-[34px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card border border-white/15 text-xs sm:text-[11px] font-bold text-cyan-200 cursor-pointer inline-flex items-center justify-center">+ Fridge Jagah</button>
+              </div>
+            ` : ''}
+          </section>
+
+          ${isKitchen ? `
+            <!-- 3) KITCHEN SHAPE + 3 UNIQUE DESIGNS ("NEW DESIGN") -->
+            <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-sm font-extrabold">1. Kitchen Shape & 3 Unique Designs</h2>
+                <button type="button" data-action="kitchen-new-designs" class="min-h-[42px] sm:min-h-[36px] px-4 sm:px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer inline-flex items-center justify-center">✨ New Design</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-2">
+                ${kitchenShapes.map(sh => `
+                  <button type="button" data-kitchen-shape="${esc(sh.id)}" class="min-h-[56px] sm:min-h-[50px] rounded-xl border px-3 py-2.5 sm:py-2 text-center cursor-pointer flex flex-col items-center justify-center ${(inp.kitchenShape || 'L-Shape') === sh.id ? 'bg-cyan-500/25 border-cyan-300 text-white' : 'glass-card border-white/15 text-sec'}">
+                    <div class="text-xs font-extrabold leading-tight">${esc(sh.label)}</div>
+                    <div class="text-[10px] opacity-80 mt-0.5 leading-tight">${esc(sh.desc)}</div>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                ${designOptions.map((opt, idx) => {
+                  const isActive = (inp.activeDesignIndex || 0) === idx;
+                  const sw = (d3.KITCHEN_COLOURS || []).find(c => c.id === opt.colour)?.swatch || '#e2e8f0';
+                  return `
+                    <button type="button" data-kitchen-design-idx="${idx}" class="rounded-2xl border p-3.5 sm:p-3 text-left space-y-1.5 cursor-pointer w-full ${isActive ? 'bg-cyan-500/20 border-cyan-300' : 'bg-white/5 border-white/15'}">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <span class="text-[11px] font-extrabold text-amber-300">Design ${idx + 1}</span>
+                        <span class="w-4 h-4 rounded-full border border-white/40 shrink-0" style="background:${sw}"></span>
+                      </div>
+                      <div class="text-xs font-extrabold truncate">${esc(opt.name)}</div>
+                      <div class="text-[10px] text-sec leading-snug">${esc(opt.colour)} · ${esc(opt.countertopName)} · ${esc(opt.handleStyle)} handle · ${opt.hasTallUnit ? 'Tall Unit' : 'No Tall'} · ${opt.openShelfCount > 0 ? 'Open Shelf' : 'Closed'}</div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          ` : ''}
+
+          <!-- 4) MEASUREMENTS & OPTIONS -->
+          <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-3">
+            <h2 class="text-sm font-extrabold">${isKitchen ? '2.' : '1.'} ${L('Size & Material Options', 'المقاسات والمواصفات')}</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5">
               <div>
                 <label class="block text-xs text-sec mb-1">${L('Customer Name', 'اسم العميل')}</label>
-                <input type="text" data-designer-field="customerName" value="${esc(inp.customerName || '')}" placeholder="e.g. Tariq Villa" class="w-full h-10 px-3 rounded-xl glass-input text-xs" />
+                <input type="text" data-designer-field="customerName" value="${esc(inp.customerName || '')}" placeholder="e.g. Tariq Villa" class="w-full min-h-[44px] sm:h-10 px-3 rounded-xl glass-input text-sm sm:text-xs" />
               </div>
               <div>
                 <label class="block text-xs text-sec mb-1">${L('Work Type', 'نوع العمل')}</label>
-                <select data-designer-field="workType" class="w-full h-10 px-3 rounded-xl glass-input text-xs font-semibold">
+                <select data-designer-field="workType" class="w-full min-h-[44px] sm:h-10 px-3 rounded-xl glass-input text-sm sm:text-xs font-semibold">
                   ${workTypes.map(w => `<option value="${esc(w)}" ${inp.workType === w ? 'selected' : ''}>${esc(w)}</option>`).join('')}
                 </select>
               </div>
             </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
-                <div class="text-[10px] font-bold text-cyan-300">${L('Length', 'الطول')}</div>
-                <div class="grid grid-cols-2 gap-1">
-                  <input type="number" min="0" max="40" data-designer-field="lengthFt" value="${inp.lengthFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" title="Feet" />
-                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="lengthIn" value="${inp.lengthIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" title="Inches" />
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-2">
+              <div class="rounded-xl bg-white/5 border border-white/10 p-2.5 sm:p-2 space-y-1.5 sm:space-y-1">
+                <div class="text-[11px] sm:text-[10px] font-bold text-cyan-300">${isKitchen ? 'Wall Length' : L('Length', 'الطول')}</div>
+                <div class="grid grid-cols-2 gap-1.5 sm:gap-1">
+                  <input type="number" min="1" max="50" step="0.5" data-designer-field="lengthFt" value="${inp.lengthFt}" placeholder="ft" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="lengthIn" value="${inp.lengthIn}" placeholder="in" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
                 </div>
                 <div class="text-[10px] text-mut">ft / in</div>
               </div>
-              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
-                <div class="text-[10px] font-bold text-cyan-300">${L('Width/Depth', 'العرض/العمق')}</div>
-                <div class="grid grid-cols-2 gap-1">
-                  <input type="number" min="0" max="20" data-designer-field="widthFt" value="${inp.widthFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
-                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="widthIn" value="${inp.widthIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+              <div class="rounded-xl bg-white/5 border border-white/10 p-2.5 sm:p-2 space-y-1.5 sm:space-y-1">
+                <div class="text-[11px] sm:text-[10px] font-bold text-cyan-300">${isKitchen ? 'Side Width' : L('Width/Depth', 'العرض/العمق')}</div>
+                <div class="grid grid-cols-2 gap-1.5 sm:gap-1">
+                  <input type="number" min="0" max="30" step="0.1" data-designer-field="widthFt" value="${inp.widthFt}" placeholder="ft" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="widthIn" value="${inp.widthIn}" placeholder="in" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
                 </div>
                 <div class="text-[10px] text-mut">ft / in</div>
               </div>
-              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
-                <div class="text-[10px] font-bold text-cyan-300">${L('Height', 'الارتفاع')}</div>
-                <div class="grid grid-cols-2 gap-1">
-                  <input type="number" min="1" max="25" data-designer-field="heightFt" value="${inp.heightFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
-                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="heightIn" value="${inp.heightIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+              <div class="col-span-2 sm:col-span-1 rounded-xl bg-white/5 border border-white/10 p-2.5 sm:p-2 space-y-1.5 sm:space-y-1">
+                <div class="text-[11px] sm:text-[10px] font-bold text-cyan-300">${L('Height', 'الارتفاع')}</div>
+                <div class="grid grid-cols-2 gap-1.5 sm:gap-1">
+                  <input type="number" min="1" max="30" step="0.5" data-designer-field="heightFt" value="${inp.heightFt}" placeholder="ft" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="heightIn" value="${inp.heightIn}" placeholder="in" class="w-full min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs tabular-nums" />
                 </div>
                 <div class="text-[10px] text-mut">ft / in</div>
               </div>
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div>
-                <label class="block text-[11px] text-sec mb-1">${L('Shutters', 'الدرف')}</label>
-                <input type="number" min="1" max="8" data-designer-field="shutters" value="${inp.shutters}" class="w-full h-10 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
-              </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-2">
+              ${!isKitchen ? `
+                <div>
+                  <label class="block text-[11px] text-sec mb-1">${L('Shutters / Panels', 'الدرف')}</label>
+                  <input type="number" min="1" max="8" data-designer-field="shutters" value="${inp.shutters}" class="w-full min-h-[44px] sm:h-10 px-3 rounded-xl glass-input text-sm sm:text-xs tabular-nums font-bold" />
+                </div>
+              ` : ''}
               <div>
                 <label class="block text-[11px] text-sec mb-1">${L('Profile', 'القطاع')}</label>
-                <select data-designer-field="profile" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
+                <select data-designer-field="profile" class="w-full min-h-[44px] sm:h-10 px-2.5 rounded-xl glass-input text-sm sm:text-xs">
                   ${profileKeys.map(p => `<option value="${esc(p)}" ${inp.profile === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] text-sec mb-1">${L('Glass', 'الزجاج')}</label>
-                <select data-designer-field="glass" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
-                  ${glassKeys.map(g => `<option value="${esc(g)}" ${inp.glass === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+                <select data-designer-field="glass" class="w-full min-h-[44px] sm:h-10 px-2.5 rounded-xl glass-input text-sm sm:text-xs">
+                  ${allGlassKeys.map(g => `<option value="${esc(g)}" ${inp.glass === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] text-sec mb-1">${L('Colour', 'اللون')}</label>
-                <select data-designer-field="colour" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
-                  ${colourKeys.map(c => `<option value="${esc(c)}" ${inp.colour === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                <select data-designer-field="colour" class="w-full min-h-[44px] sm:h-10 px-2.5 rounded-xl glass-input text-sm sm:text-xs">
+                  ${colourKeys.map(c => `<option value="${esc(c)}" ${inp.colour === c ? 'selected' : ''}>${esc((d3.COLOUR_FINISHES[c] && d3.COLOUR_FINISHES[c].label) || c)}</option>`).join('')}
                 </select>
               </div>
             </div>
-            ${isKitchenOrWardrobe || isWindowOrVent ? `
-              <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
-                ${isKitchenOrWardrobe ? `
-                  <label class="flex items-center gap-1.5"><span>${L('Shelves:', 'الرفوف:')}</span><input type="number" min="0" max="8" data-designer-field="shelves" value="${inp.shelves || 0}" class="w-16 h-8 px-2 rounded-lg glass-input text-xs" /></label>
-                  <label class="flex items-center gap-1.5"><span>${L('Drawers:', 'الأدراج:')}</span><input type="number" min="0" max="6" data-designer-field="drawers" value="${inp.drawers || 0}" class="w-16 h-8 px-2 rounded-lg glass-input text-xs" /></label>
-                ` : ''}
-                ${inp.workType === 'Kitchen Cabinet' ? `<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-designer-field="hasSink" ${inp.hasSink ? 'checked' : ''} class="w-4 h-4 accent-cyan-400" /><span>${L('Sink Module', 'حوض غسيل')}</span></label>` : ''}
-                ${isWindowOrVent ? `<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-designer-field="hasJali" ${inp.hasJali ? 'checked' : ''} class="w-4 h-4 accent-cyan-400" /><span>${L('Include Jali (Mesh)', 'إضافة شبك حشرات')}</span></label>` : ''}
-              </div>
-            ` : ''}
+            ${isWindowOrVent ? `<label class="inline-flex items-center gap-2.5 min-h-[40px] py-1 text-xs cursor-pointer"><input type="checkbox" data-designer-field="hasJali" ${inp.hasJali ? 'checked' : ''} class="w-5 h-5 sm:w-4 sm:h-4 accent-cyan-400" /><span>${L('Include Jali (Mesh)', 'إضافة شبك حشرات')}</span></label>` : ''}
           </section>
 
-          <!-- 3) FIXED CUTTING LIST (+5% WASTAGE) -->
-          <section class="glass-card rounded-3xl p-4 space-y-2.5">
-            <div class="flex items-center justify-between">
-              <h2 class="text-sm font-extrabold">2. ${L('Cutting List (Fixed Formulas + 5% Wastage)', 'قائمة القص الدقيقة (+5% هدر)')}</h2>
-              <span class="text-xs font-bold text-amber-300 tabular-nums">${calc.totalAluminiumFtGross.toFixed(2)} ft</span>
+          <!-- 5) 200% ACCURATE FULL CUTTING LIST (+5% WASTAGE) -->
+          <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-3 sm:space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-extrabold">${isKitchen ? '3. Full Kitchen Cutting List' : '2. Cutting List'} (+5% Wastage)</h2>
+              <span class="text-xs font-bold text-amber-300 tabular-nums">${isKitchen ? `${calc.moduleCount || 0} Units · ` : ''}${calc.totalAluminiumFtGross.toFixed(2)} ft</span>
             </div>
-            <div class="overflow-x-auto rounded-2xl border border-white/10">
-              <table class="w-full min-w-[440px] border-collapse text-xs">
-                <thead>
-                  <tr class="bg-white/10 text-left text-[11px] font-bold">
-                    <th class="px-2.5 py-2">${L('Part', 'القطعة')}</th>
-                    <th class="px-2 py-2 text-center">${L('Qty', 'العدد')}</th>
-                    <th class="px-2 py-2 text-right">${L('Length', 'الطول')}</th>
-                    <th class="px-2 py-2 text-right">${L('Width', 'العرض')}</th>
-                    <th class="px-2 py-2 text-right">${L('Ft', 'قدم')}</th>
-                    <th class="px-2.5 py-2">${L('Formula', 'المعادلة')}</th>
+            <div class="dk-designer-scroll overflow-x-auto max-h-96 overflow-y-auto rounded-2xl border border-white/10">
+              <table class="w-full min-w-[480px] border-collapse text-xs">
+                <thead class="sticky top-0 bg-slate-900">
+                  <tr class="text-left text-[11px] font-bold">
+                    <th class="px-3 sm:px-2.5 py-2.5 sm:py-2">${L('Part / Cabinet', 'القطعة')}</th>
+                    <th class="px-2 py-2.5 sm:py-2 text-center">${L('Qty', 'العدد')}</th>
+                    <th class="px-2 py-2.5 sm:py-2 text-right">${L('Length', 'الطول')}</th>
+                    <th class="px-2 py-2.5 sm:py-2 text-right">${L('Width', 'العرض')}</th>
+                    <th class="px-2 py-2.5 sm:py-2 text-right">${L('Ft', 'قدم')}</th>
+                    <th class="px-3 sm:px-2.5 py-2.5 sm:py-2">${L('Profile', 'القطاع')}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-white/10">
                   ${calc.cuttingList.map(r => `
                     <tr class="${r.isWastage ? 'bg-amber-500/20 font-extrabold text-amber-200' : ''}">
-                      <td class="px-2.5 py-2 font-semibold">${esc(r.partName)}</td>
-                      <td class="px-2 py-2 text-center tabular-nums">${r.qty}</td>
-                      <td class="px-2 py-2 text-right tabular-nums">${esc(r.cuttingLengthLabel)}</td>
-                      <td class="px-2 py-2 text-right tabular-nums">${esc(r.cuttingWidthLabel)}</td>
-                      <td class="px-2 py-2 text-right tabular-nums">${Number(r.linearFeetTotal || 0).toFixed(2)}</td>
-                      <td class="px-2.5 py-2 text-[10px] ${r.isWastage ? 'text-amber-200' : 'text-sec'}">${esc(r.formulaNote)}</td>
+                      <td class="px-3 sm:px-2.5 py-2 sm:py-1.5 font-semibold">${esc(r.partName)}</td>
+                      <td class="px-2 py-2 sm:py-1.5 text-center tabular-nums">${r.qty}</td>
+                      <td class="px-2 py-2 sm:py-1.5 text-right tabular-nums">${esc(r.cuttingLengthLabel)}</td>
+                      <td class="px-2 py-2 sm:py-1.5 text-right tabular-nums">${esc(r.cuttingWidthLabel)}</td>
+                      <td class="px-2 py-2 sm:py-1.5 text-right tabular-nums">${Number(r.linearFeetTotal || 0).toFixed(2)}</td>
+                      <td class="px-3 sm:px-2.5 py-2 sm:py-1.5 text-[10px] ${r.isWastage ? 'text-amber-200' : 'text-sec'}">${esc(r.profileName)}</td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -12905,18 +13575,18 @@ ${oTag}/html>`;
             </div>
           </section>
 
-          <!-- 4) MATERIAL LIST, EDITABLE RATES & PRICE SUMMARY -->
-          <section class="glass-card rounded-3xl p-4 space-y-3">
-            <h2 class="text-sm font-extrabold">3. ${L('Material List & Editable Rates', 'المواد والأسعار القابلة للتعديل')}</h2>
-            <div class="space-y-1.5">
+          <!-- 6) MATERIAL LIST, EDITABLE RATES & PRICE SUMMARY -->
+          <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-3">
+            <h2 class="text-sm font-extrabold">${isKitchen ? '4.' : '3.'} ${L('Material List & Editable Rates', 'المواد والأسعار القابلة للتعديل')}</h2>
+            <div class="space-y-2 sm:space-y-1.5">
               ${calc.materials.map(mat => `
-                <div class="rounded-xl bg-white/5 border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <div class="rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 sm:py-2 flex items-center justify-between gap-2 text-xs">
                   <div class="min-w-0 flex-1">
                     <div class="font-bold truncate">${esc(mat.name)}</div>
                     <div class="text-[11px] text-sec tabular-nums">${mat.qty} ${esc(mat.unit)}</div>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    <input type="number" min="0" step="any" data-designer-rate="${esc(mat.rateKey)}" value="${mat.rate}" aria-label="${esc(mat.name)} rate" class="w-20 h-8 px-2 rounded-lg glass-input text-xs text-right tabular-nums" />
+                    <input type="number" min="0" step="any" data-designer-rate="${esc(mat.rateKey)}" value="${mat.rate}" aria-label="${esc(mat.name)} rate" class="w-20 min-h-[40px] sm:h-8 px-2 rounded-lg glass-input text-sm sm:text-xs text-right tabular-nums" />
                     <span class="w-20 text-right font-bold tabular-nums">${esc(fmtRs(mat.amount))}</span>
                   </div>
                 </div>
@@ -12925,50 +13595,49 @@ ${oTag}/html>`;
             <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/10 text-xs">
               <div>
                 <label class="block text-[11px] text-sec mb-1">${L('Labour Charges', 'أجرة العمل')}</label>
-                <input type="number" min="0" data-designer-rate="labour" value="${calc.rates.labour}" class="w-full h-9 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
+                <input type="number" min="0" data-designer-rate="labour" value="${calc.rates.labour}" class="w-full min-h-[44px] sm:h-9 px-3 rounded-xl glass-input text-sm sm:text-xs tabular-nums font-bold" />
               </div>
               <div>
                 <label class="block text-[11px] text-sec mb-1">${L('Profit %', 'نسبة الربح %')}</label>
-                <input type="number" min="0" max="200" data-designer-rate="profitPercent" value="${calc.rates.profitPercent}" class="w-full h-9 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
+                <input type="number" min="0" max="200" data-designer-rate="profitPercent" value="${calc.rates.profitPercent}" class="w-full min-h-[44px] sm:h-9 px-3 rounded-xl glass-input text-sm sm:text-xs tabular-nums font-bold" />
               </div>
             </div>
-            <div class="rounded-2xl bg-slate-900/80 border border-amber-400/40 p-3.5 space-y-1 text-xs">
+            <div class="rounded-2xl bg-slate-900/80 border border-amber-400/40 p-3.5 space-y-1.5 sm:space-y-1 text-xs">
               <div class="flex justify-between"><span class="text-sec">${L('Material Cost:', 'تكلفة المواد:')}</span><span class="font-bold tabular-nums">${esc(fmtRs(calc.materialCost))}</span></div>
               <div class="flex justify-between"><span class="text-sec">${L('Labour:', 'الأجرة:')}</span><span class="font-bold tabular-nums">${esc(fmtRs(calc.labourCost))}</span></div>
               <div class="flex justify-between"><span class="text-sec">${L(`Profit (${calc.rates.profitPercent}%):`, `الربح (${calc.rates.profitPercent}%):`)}</span><span class="font-bold text-emerald-400 tabular-nums">${esc(fmtRs(calc.profitAmount))}</span></div>
               <div class="flex justify-between pt-2 border-t border-white/15 text-base font-extrabold text-amber-300 tabular-nums"><span>${L('TOTAL PRICE', 'السعر الإجمالي')}</span><span>${esc(fmtRs(calc.totalPrice))}</span></div>
             </div>
 
-            <!-- SAVE & 3 SHARE BUTTONS -->
-            <button type="button" data-action="designer-save" class="w-full h-11 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold cursor-pointer">💾 ${L('Save Design for Customer', 'حفظ التصميم للعميل')}</button>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button type="button" data-action="designer-share-link" ${ui.designerBusy ? 'disabled' : ''} class="h-11 rounded-xl btn-primary-grad text-xs font-extrabold cursor-pointer">🔗 ${L('Share 3D Link', 'مشاركة رابط 3D')}</button>
-              <button type="button" data-action="designer-share-wa" ${ui.designerBusy ? 'disabled' : ''} class="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer">💬 ${L('WhatsApp Share', 'مشاركة واتساب')}</button>
-              <button type="button" data-action="designer-download-pdf" class="h-11 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer">📄 ${L('Download PDF', 'تنزيل PDF')}</button>
+            <button type="button" data-action="designer-save" class="w-full min-h-[48px] sm:h-11 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5">💾 ${L('Save Design for Customer', 'حفظ التصميم للعميل')}</button>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
+              <button type="button" data-action="designer-share-link" ${ui.designerBusy ? 'disabled' : ''} class="min-h-[48px] sm:h-11 px-4 rounded-xl btn-primary-grad text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5">🔗 ${L('Share 3D Link', 'مشاركة رابط 3D')}</button>
+              <button type="button" data-action="designer-share-wa" ${ui.designerBusy ? 'disabled' : ''} class="min-h-[48px] sm:h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5">💬 ${L('WhatsApp Share', 'مشاركة واتساب')}</button>
+              <button type="button" data-action="designer-download-pdf" class="min-h-[48px] sm:h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer inline-flex items-center justify-center gap-1.5">📄 ${L('Download PDF', 'تنزيل PDF')}</button>
             </div>
             ${ui.designerSharedLink ? `
-              <div class="rounded-xl bg-emerald-500/15 border border-emerald-400/40 p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
-                <a href="${esc(ui.designerSharedLink)}" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-semibold underline truncate">${esc(ui.designerSharedLink)}</a>
-                <span class="text-[10px] text-emerald-200 font-bold shrink-0">${L('No login required ✓', 'بدون تسجيل دخول ✓')}</span>
+              <div class="rounded-xl bg-emerald-500/15 border border-emerald-400/40 p-3 sm:p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                <a href="${esc(ui.designerSharedLink)}" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-semibold underline truncate py-1">${esc(ui.designerSharedLink)}</a>
+                <span class="text-[10px] text-emerald-200 font-bold shrink-0">No login needed ✓</span>
               </div>
             ` : ''}
           </section>
 
-          <!-- 5) SAVED DESIGNS -->
+          <!-- 7) SAVED DESIGNS -->
           ${savedList.length > 0 ? `
-            <section class="glass-card rounded-3xl p-4 space-y-2.5">
-              <h2 class="text-sm font-extrabold">4. ${L(`Saved Designs (${savedList.length})`, `التصاميم المحفوظة (${savedList.length})`)}</h2>
-              <div class="space-y-2">
+            <section class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-2.5">
+              <h2 class="text-sm font-extrabold">Saved Designs (${savedList.length})</h2>
+              <div class="space-y-2.5 sm:space-y-2">
                 ${savedList.map(d => `
-                  <div class="rounded-2xl bg-white/5 border border-white/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="rounded-2xl bg-white/5 border border-white/10 p-3.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-2 text-xs">
                     <div class="min-w-0">
-                      <div class="font-bold truncate">${esc(d.customerName)} · ${esc(d.workType)}</div>
-                      <div class="text-sec tabular-nums">${esc(d.sizeLabel)} · ${esc(fmtRs(d.totalPrice))}</div>
+                      <div class="font-bold truncate">${esc(d.customerName)} · ${esc(d.designName || d.workType)}</div>
+                      <div class="text-sec tabular-nums mt-0.5">${esc(d.sizeLabel)} · ${esc(fmtRs(d.totalPrice))}</div>
                     </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-designer-load="${esc(d.id)}" class="px-2.5 h-8 rounded-lg glass-card text-cyan-300 font-bold cursor-pointer">${L('Open', 'فتح')}</button>
-                      <button type="button" data-designer-share-saved="${esc(d.id)}" class="px-2.5 h-8 rounded-lg bg-emerald-600/25 border border-emerald-400/40 text-emerald-300 font-bold cursor-pointer">🔗</button>
-                      <button type="button" data-designer-delete="${esc(d.id)}" class="px-2 h-8 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer">✕</button>
+                    <div class="flex items-center justify-end gap-2 sm:gap-1.5 shrink-0">
+                      <button type="button" data-designer-load="${esc(d.id)}" class="flex-1 sm:flex-none min-h-[42px] sm:min-h-[34px] px-4 sm:px-3 rounded-xl sm:rounded-lg glass-card text-cyan-300 font-bold cursor-pointer inline-flex items-center justify-center">${L('Open', 'فتح')}</button>
+                      <button type="button" data-designer-share-saved="${esc(d.id)}" aria-label="Share 3D link" class="min-h-[42px] sm:min-h-[34px] min-w-[44px] sm:min-w-[34px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg bg-emerald-600/25 border border-emerald-400/40 text-emerald-300 font-bold cursor-pointer inline-flex items-center justify-center">🔗</button>
+                      <button type="button" data-designer-delete="${esc(d.id)}" aria-label="Delete design" class="min-h-[42px] sm:min-h-[34px] min-w-[44px] sm:min-w-[34px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer inline-flex items-center justify-center">✕</button>
                     </div>
                   </div>
                 `).join('')}
@@ -13013,45 +13682,63 @@ ${oTag}/html>`;
         return `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div class="glass-card rounded-3xl p-8 space-y-2"><div class="text-2xl">📐</div><div class="text-sm font-bold">Loading Interactive 3D Design...</div></div></div>`;
       }
       if (pv.error || !pv.record) {
-        return `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div class="glass-card rounded-3xl p-8 max-w-md space-y-3"><div class="text-3xl">⚠️</div><div class="text-base font-extrabold">${esc(pv.error || 'Design not found')}</div><a href="/" class="inline-flex items-center justify-center h-10 px-5 rounded-xl btn-primary-grad text-xs font-bold">Open Digital Khata</a></div></div>`;
+        return `<div class="dk-designer-scope min-h-screen flex items-center justify-center p-4 sm:p-6 text-center"><div class="glass-card rounded-3xl p-6 sm:p-8 max-w-md space-y-3"><div class="text-3xl">⚠️</div><div class="text-base font-extrabold">${esc(pv.error || 'Design not found')}</div><a href="/" class="inline-flex items-center justify-center min-h-[46px] px-6 rounded-xl btn-primary-grad text-xs font-bold">Open Digital Khata</a></div></div>`;
       }
       const r = pv.record;
+      const inp = r.input || {};
       const c = r.calculation || {};
       const cuts = Array.isArray(c.cuttingList) ? c.cuttingList : [];
+      const options = Array.isArray(inp.kitchenDesignOptions) ? inp.kitchenDesignOptions : [];
       return `
-        <div class="min-h-screen p-4 max-w-3xl mx-auto space-y-4">
-          <div class="glass-card rounded-3xl p-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
+        <div class="dk-designer-scope min-h-screen p-3 sm:p-4 max-w-4xl mx-auto space-y-3.5 sm:space-y-4">
+          <div class="glass-card rounded-3xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="min-w-0">
               <div class="text-xs font-bold text-amber-300 uppercase">${esc(r.workshopName || 'Warsha Aluminium')}</div>
-              <h1 class="text-lg font-extrabold">${esc(r.customerName || 'Customer')} — ${esc(r.workType || 'Aluminium Design')}</h1>
+              <h1 class="text-base sm:text-lg font-extrabold leading-snug">${esc(r.customerName || 'Customer')} — ${esc(r.workType || 'Aluminium Design')}</h1>
               <div class="text-xs text-sec tabular-nums">Size: ${esc(r.sizeLabel || '')}</div>
             </div>
-            <div class="text-end">
+            <div class="text-end shrink-0">
               <div class="text-[11px] text-sec">Estimated Price</div>
-              <div class="text-xl font-extrabold text-amber-300 tabular-nums">${esc(fmtRs(r.totalPrice || 0))}</div>
+              <div class="text-lg sm:text-xl font-extrabold text-amber-300 tabular-nums">${esc(fmtRs(r.totalPrice || 0))}</div>
             </div>
           </div>
-          <div class="glass-card rounded-3xl p-3 space-y-2">
-            <div id="public-3d-canvas" class="w-full h-[360px] sm:h-[440px] rounded-2xl overflow-hidden bg-slate-900 border border-white/15"></div>
-            <div class="flex items-center justify-between px-1 text-[11px] text-sec">
-              <span>Drag to rotate · Pinch/Scroll to zoom</span>
-              <button type="button" data-action="designer-reset-camera" class="px-2.5 h-7 rounded-lg glass-card text-xs font-bold cursor-pointer">↺ Reset</button>
+          <div class="glass-card rounded-3xl p-3 sm:p-4 space-y-3 sm:space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <div class="inline-flex items-center rounded-xl bg-slate-900/80 border border-white/15 p-0.5 gap-0.5" role="group" aria-label="3D Quality">
+                ${[['low', 'Low'], ['medium', 'Medium'], ['ultra', '4K Ultra']].map(([qm, ql]) => `
+                  <button type="button" data-quality-mode="${qm}" class="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer whitespace-nowrap ${(inp.qualityMode || 'ultra') === qm ? 'bg-amber-400 text-slate-950 shadow' : 'text-sec hover:text-white'}">${ql}</button>
+                `).join('')}
+              </div>
+              <button type="button" data-action="designer-reset-camera" class="min-h-[40px] sm:min-h-[32px] px-3.5 sm:px-3 rounded-xl sm:rounded-lg glass-card text-xs font-bold cursor-pointer inline-flex items-center justify-center shrink-0">↺ Reset</button>
             </div>
+            <div id="public-3d-canvas" class="w-full h-[340px] sm:h-[460px] rounded-2xl overflow-hidden bg-slate-900 border border-white/15"></div>
+            <div class="text-[11px] text-sec text-center leading-snug">Drag to rotate · Pinch/Scroll to zoom · Tap cabinets to Open / Close!</div>
+            ${options.length > 0 ? `
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2 pt-1">
+                ${options.map((opt, idx) => `
+                  <button type="button" data-public-design-idx="${idx}" class="rounded-xl border p-3.5 sm:p-2.5 text-left text-xs cursor-pointer min-h-[64px] sm:min-h-0 ${(inp.activeDesignIndex || 0) === idx ? 'bg-cyan-500/20 border-cyan-300 text-white' : 'bg-white/5 border-white/15 text-sec'}">
+                    <div class="text-[10px] font-bold text-amber-300">Design ${idx + 1}</div>
+                    <div class="font-extrabold truncate mt-0.5">${esc(opt.name)}</div>
+                    <div class="text-[10px] opacity-80 mt-0.5">${esc(opt.colour)} · ${esc(opt.countertopName)}</div>
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
           ${cuts.length > 0 ? `
-            <div class="glass-card rounded-3xl p-4 space-y-2">
+            <div class="glass-card rounded-3xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-2">
               <h2 class="text-sm font-extrabold">Cutting List (+5% Wastage)</h2>
-              <div class="overflow-x-auto rounded-xl border border-white/10">
-                <table class="w-full min-w-[340px] text-xs border-collapse">
-                  <thead><tr class="bg-white/10 text-left"><th class="px-2.5 py-2">Part</th><th class="px-2 py-2 text-center">Qty</th><th class="px-2 py-2 text-right">Length</th><th class="px-2 py-2 text-right">Width</th></tr></thead>
+              <div class="dk-designer-scroll overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-white/10">
+                <table class="w-full min-w-[380px] text-xs border-collapse">
+                  <thead class="sticky top-0 bg-slate-900"><tr class="text-left"><th class="px-3 sm:px-2.5 py-2.5 sm:py-2">Part</th><th class="px-2 py-2.5 sm:py-2 text-center">Qty</th><th class="px-2 py-2.5 sm:py-2 text-right">Length</th><th class="px-2 py-2.5 sm:py-2 text-right">Width</th><th class="px-3 sm:px-2.5 py-2.5 sm:py-2">Profile</th></tr></thead>
                   <tbody class="divide-y divide-white/10">
-                    ${cuts.map(row => `<tr class="${row.isWastage ? 'bg-amber-500/20 font-bold text-amber-200' : ''}"><td class="px-2.5 py-1.5">${esc(row.partName)}</td><td class="px-2 py-1.5 text-center">${row.qty}</td><td class="px-2 py-1.5 text-right tabular-nums">${esc(row.cuttingLengthLabel || '')}</td><td class="px-2 py-1.5 text-right tabular-nums">${esc(row.cuttingWidthLabel || '')}</td></tr>`).join('')}
+                    ${cuts.map(row => `<tr class="${row.isWastage ? 'bg-amber-500/20 font-bold text-amber-200' : ''}"><td class="px-3 sm:px-2.5 py-2 sm:py-1.5">${esc(row.partName)}</td><td class="px-2 py-2 sm:py-1.5 text-center">${row.qty}</td><td class="px-2 py-2 sm:py-1.5 text-right tabular-nums">${esc(row.cuttingLengthLabel || '')}</td><td class="px-2 py-2 sm:py-1.5 text-right tabular-nums">${esc(row.cuttingWidthLabel || '')}</td><td class="px-3 sm:px-2.5 py-2 sm:py-1.5 text-[10px] text-sec">${esc(row.profileName || '')}</td></tr>`).join('')}
                   </tbody>
                 </table>
               </div>
             </div>
           ` : ''}
-          ${r.workshopPhone ? `<div class="text-center"><a href="https://wa.me/${esc(String(r.workshopPhone).replace(/\D/g, ''))}" class="inline-flex items-center justify-center h-11 px-6 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">💬 Contact Workshop on WhatsApp</a></div>` : ''}
+          ${r.workshopPhone ? `<div class="text-center pb-2"><a href="https://wa.me/${esc(String(r.workshopPhone).replace(/\D/g, ''))}" class="w-full sm:w-auto inline-flex items-center justify-center min-h-[48px] sm:h-11 px-6 rounded-xl bg-emerald-600 text-white text-xs font-extrabold gap-1.5">💬 Contact Workshop on WhatsApp</a></div>` : ''}
         </div>
       `;
     }
@@ -13265,20 +13952,20 @@ ${oTag}/html>`;
         title = L('Add Customer & Work', 'إضافة عميل وعمل');
         ui.modalWorkItems = ['Aluminium Window'];
         content = `
-          <form id="modal-customer-form" class="space-y-3">
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Customer Name *', 'اسم العميل *'))}</label><input name="name" type="text" required placeholder="${esc(L('e.g. Haji Tariq', 'مثال: طارق محمد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+          <form id="modal-customer-form" novalidate class="space-y-3">
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Customer Name', 'اسم العميل'))}</label><input name="name" type="text" placeholder="${esc(L('e.g. Haji Tariq', 'مثال: طارق محمد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Phone Number *', 'رقم الهاتف *'))}</label><input name="mobile" type="tel" required placeholder="050-1234567" dir="ltr" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Address (Optional)', 'العنوان (اختياري)'))}</label><input name="address" type="text" placeholder="${esc(L('Site / Area', 'الموقع / الحي'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Phone Number', 'رقم الهاتف'))}</label><input name="mobile" type="tel" placeholder="050-1234567" dir="ltr" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Address', 'العنوان'))}</label><input name="address" type="text" placeholder="${esc(L('Site / Area', 'الموقع / الحي'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             </div>
             <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Work Type (Multi-Select) *', 'نوع العمل (اختيار متعدد) *'))}</label>
+              <label class="block text-xs text-sec mb-1">${esc(L('Work Type', 'نوع العمل'))}</label>
               ${renderWorkMultiSelect(ui.modalWorkItems)}
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Work Description (Optional)', 'وصف العمل (اختياري)'))}</label><input name="workDesc" type="text" placeholder="${esc(L('e.g. 2 Windows, 1 Door', 'مثال: نافذتان، باب واحد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Work Description', 'وصف العمل'))}</label><input name="workDesc" type="text" placeholder="${esc(L('e.g. 2 Windows, 1 Door', 'مثال: نافذتان، باب واحد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Total Bill Amount *', 'إجمالي مبلغ الفاتورة *'))}</label><input id="wo-total" name="totalBill" type="number" step="0.01" min="0" required placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Advance Paid Amount', 'المبلغ المقدم'))}</label><input id="wo-adv" name="advance" type="number" step="0.01" min="0" value="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Total Bill / Udhaar', 'إجمالي مبلغ الفاتورة'))}</label><input id="wo-total" name="totalBill" type="number" step="0.01" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Advance Paid Amount', 'المبلغ المقدم'))}</label><input id="wo-adv" name="advance" type="number" step="0.01" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             </div>
             <div class="p-3 rounded-2xl bg-blue-500/15 border border-blue-400/25 grid grid-cols-3 gap-2 items-center text-xs">
               <div><div class="text-sec">${esc(L('Total Bill', 'إجمالي الفاتورة'))}</div><div id="wo-calc-total" class="text-sm font-extrabold text-cyan-300 tabular-nums">${esc(fmtRs(0))}</div></div>
@@ -13298,15 +13985,15 @@ ${oTag}/html>`;
         ui.modalWorkItems = existingWorks.length ? [...existingWorks] : ['Aluminium Window'];
         title = `${L('Edit Customer', 'تعديل العميل')} · ${c.name}`;
         content = `
-          <form id="modal-edit-customer-form" class="space-y-3">
+          <form id="modal-edit-customer-form" novalidate class="space-y-3">
             <input type="hidden" name="customerId" value="${esc(c.id)}" />
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Customer Name *', 'اسم العميل *'))}</label><input name="name" type="text" required value="${esc(c.name)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Customer Name', 'اسم العميل'))}</label><input name="name" type="text" value="${esc(c.name)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Phone Number *', 'رقم الهاتف *'))}</label><input name="mobile" type="tel" required dir="ltr" value="${esc(c.mobile || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Address (Optional)', 'العنوان (اختياري)'))}</label><input name="address" type="text" value="${esc(c.address || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Phone Number', 'رقم الهاتف'))}</label><input name="mobile" type="tel" dir="ltr" value="${esc(c.mobile === 'No Number' ? '' : (c.mobile || ''))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Address', 'العنوان'))}</label><input name="address" type="text" value="${esc(c.address || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             </div>
             <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Work Type (Multi-Select) *', 'نوع العمل (اختيار متعدد) *'))}</label>
+              <label class="block text-xs text-sec mb-1">${esc(L('Work Type', 'نوع العمل'))}</label>
               ${renderWorkMultiSelect(ui.modalWorkItems)}
             </div>
             <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Update Customer & Work', 'تحديث العميل والعمل'))}</button>
@@ -13316,26 +14003,26 @@ ${oTag}/html>`;
         const preCust = extra.customerId || '';
         ui.modalWorkItems = ['Aluminium Window'];
         content = `
-          <form id="modal-work-form" class="space-y-3">
+          <form id="modal-work-form" novalidate class="space-y-3">
             <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Select Customer *', 'اختر العميل *'))}</label>
+              <label class="block text-xs text-sec mb-1">${esc(L('Select Customer', 'اختر العميل'))}</label>
               <select id="wo-cust" name="customerId" class="w-full h-11 px-3 rounded-xl glass-input text-sm">
                 <option value="__new__">${esc(L('+ Create New Customer', '+ إنشاء عميل جديد'))}</option>
                 ${state.customers.map(c => `<option value="${esc(c.id)}" ${c.id === preCust ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
               </select>
             </div>
             <div id="wo-new-cust-wrap" class="${state.customers.length && preCust !== '__new__' ? 'hidden' : ''} grid grid-cols-2 gap-2">
-              <input id="wo-new-name" name="newCustName" type="text" placeholder="${esc(L('New Customer Name *', 'اسم العميل الجديد *'))}" class="h-10 px-3 rounded-xl glass-input text-xs" />
-              <input id="wo-new-mobile" name="newCustMobile" type="tel" dir="ltr" placeholder="${esc(L('Phone Number *', 'رقم الهاتف *'))}" class="h-10 px-3 rounded-xl glass-input text-xs tabular-nums" />
+              <input id="wo-new-name" name="newCustName" type="text" placeholder="${esc(L('New Customer Name', 'اسم العميل الجديد'))}" class="h-10 px-3 rounded-xl glass-input text-xs" />
+              <input id="wo-new-mobile" name="newCustMobile" type="tel" dir="ltr" placeholder="${esc(L('Phone Number', 'رقم الهاتف'))}" class="h-10 px-3 rounded-xl glass-input text-xs tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Work Type (Multi-Select) *', 'نوع العمل (اختيار متعدد) *'))}</label>
+              <label class="block text-xs text-sec mb-1">${esc(L('Work Type', 'نوع العمل'))}</label>
               ${renderWorkMultiSelect(ui.modalWorkItems)}
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Work Description (Optional)', 'وصف العمل (اختياري)'))}</label><input name="workDesc" type="text" placeholder="${esc(L('e.g. 2 Windows, 1 Door', 'مثال: نافذتان، باب واحد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Work Description', 'وصف العمل'))}</label><input name="workDesc" type="text" placeholder="${esc(L('e.g. 2 Windows, 1 Door', 'مثال: نافذتان، باب واحد'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Total Bill Amount *', 'إجمالي مبلغ الفاتورة *'))}</label><input id="wo-total" name="totalBill" type="number" step="0.01" min="0" required placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Advance Paid Amount', 'المبلغ المقدم'))}</label><input id="wo-adv" name="advance" type="number" step="0.01" min="0" value="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Total Bill Amount', 'إجمالي مبلغ الفاتورة'))}</label><input id="wo-total" name="totalBill" type="number" step="0.01" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Advance Paid Amount', 'المبلغ المقدم'))}</label><input id="wo-adv" name="advance" type="number" step="0.01" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div><label class="block text-xs text-sec mb-1">${esc(L('Order Date', 'تاريخ الطلب'))}</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-2 rounded-xl glass-input text-xs tabular-nums" /></div>
@@ -13589,74 +14276,95 @@ ${oTag}/html>`;
             <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             <button type="submit" class="w-full h-12 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm cursor-pointer">${esc(L('Save Income', 'حفظ الدخل'))}</button>
           </form>`;
-      } else if (type === 'add-expense') {
-        const preCat = extra.category || 'Other';
-        ui.expenseDraftPhoto = '';
-        title = L('Add Expense', 'إضافة مصروف');
+      } else if (type === 'add-diesel') {
+        title = 'Add Diesel';
         content = `
-          <form id="modal-tx-form" class="space-y-3">
+          <form id="modal-tx-form" novalidate class="space-y-3">
             <input type="hidden" name="type" value="expense" />
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Category *', 'الفئة *'))}</label>
-              <select name="category" class="w-full h-11 px-3 rounded-xl glass-input text-sm">
-                ${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}" ${c === preCat ? 'selected' : ''}>${esc(trCat(c))}</option>`).join('')}
-              </select>
-            </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Description *', 'الوصف *'))}</label><input name="title" type="text" required placeholder="${esc(L('e.g. Generator diesel / Electricity bill', 'مثال: ديزل المولد / فاتورة كهرباء'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <input type="hidden" name="category" value="Diesel" />
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Amount *', 'المبلغ *'))}</label><input name="amount" type="number" min="1" required placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Date</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Vehicle</label><input name="vehicle" type="text" placeholder="e.g. Pickup / Hiace" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="block text-xs text-sec mb-1">Litre</label><input name="litre" type="number" step="any" min="0" placeholder="0" class="w-full h-11 px-2.5 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Rate</label><input name="rate" type="number" step="any" min="0" placeholder="0" class="w-full h-11 px-2.5 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Amount</label><input name="amount" type="number" step="any" min="0" placeholder="0" class="w-full h-11 px-2.5 rounded-xl glass-input text-sm tabular-nums" /></div>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">Pump Name</label><input name="pumpName" type="text" placeholder="e.g. PSO / Shell" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <div><label class="block text-xs text-sec mb-1">Note</label><textarea name="note" rows="2" placeholder="Optional note..." class="w-full p-2.5 rounded-xl glass-input text-xs"></textarea></div>
+            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">Save Diesel</button>
+          </form>`;
+      } else if (type === 'add-expense') {
+        const isSpecialCat = extra.category && ['Committee', 'Diesel'].includes(extra.category);
+        ui.expenseDraftPhoto = '';
+        title = isSpecialCat ? `Add ${trCat(extra.category)}` : '+ Payment Add Karo';
+        content = `
+          <form id="modal-tx-form" novalidate class="space-y-3">
+            <input type="hidden" name="type" value="expense" />
+            <input type="hidden" name="category" value="${esc(isSpecialCat ? extra.category : 'Bill')}" />
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Shop Name', 'اسم المحل'))}</label><input name="shopName" type="text" placeholder="${esc(L('Other shop name', 'اسم المتجر'))}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Bill Number', 'رقم الفاتورة'))}</label><input name="billNumber" type="text" placeholder="e.g. B-102" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
+              <div><label class="block text-xs text-sec mb-1">Shop Name</label><input name="shopName" type="text" placeholder="Shop Name" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+              <div><label class="block text-xs text-sec mb-1">Bill Number</label><input name="billNumber" type="text" placeholder="e.g. B-102" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             </div>
             <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Bill Photo (Optional)', 'صورة الفاتورة (اختياري)'))}</label>
+              <label class="block text-xs text-sec mb-1">Bill Photo Upload</label>
               <div class="flex items-center gap-2.5">
-                <label class="flex-1 h-10 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
-                  <span>📷 ${esc(L('Upload Bill Photo', 'رفع صورة الفاتورة'))}</span>
+                <label class="flex-1 h-11 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
+                  <span>📷 Upload Bill Photo</span>
                   <input id="expense-bill-photo-input" type="file" accept="image/*" class="hidden" />
                 </label>
-                <img id="expense-bill-photo-preview" src="" alt="" class="w-10 h-10 rounded-lg object-cover border border-white/20 hidden" />
+                <img id="expense-bill-photo-preview" src="" alt="" class="w-11 h-11 rounded-lg object-cover border border-white/20 hidden" />
               </div>
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Note', 'ملاحظة'))}</label><textarea name="note" rows="2" placeholder="${esc(L('Optional note...', 'ملاحظة اختيارية...'))}" class="w-full p-2.5 rounded-xl glass-input text-xs"></textarea></div>
-            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Save Expense', 'حفظ المصروف'))}</button>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">Amount</label><input name="amount" type="number" step="any" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Date</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">Note</label><textarea name="note" rows="2" placeholder="Optional note..." class="w-full p-2.5 rounded-xl glass-input text-xs"></textarea></div>
+            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">Save Bill</button>
           </form>`;
       } else if (type === 'edit-expense') {
         const tx = state.transactions.find(x => x.id === extra.txId);
         if (!tx) { closeModal(); return; }
         ui.expenseDraftPhoto = tx.billPhoto || '';
-        title = L('Edit Expense', 'تعديل المصروف');
+        const isDiesel = tx.category === 'Diesel';
+        title = isDiesel ? 'Edit Diesel Entry' : 'Edit Bill / Expense';
         content = `
-          <form id="modal-edit-expense-form" class="space-y-3">
+          <form id="modal-edit-expense-form" novalidate class="space-y-3">
             <input type="hidden" name="txId" value="${esc(tx.id)}" />
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Category *', 'الفئة *'))}</label>
-              <select name="category" class="w-full h-11 px-3 rounded-xl glass-input text-sm">
-                ${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}" ${c === tx.category ? 'selected' : ''}>${esc(trCat(c))}</option>`).join('')}
-              </select>
-            </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Description *', 'الوصف *'))}</label><input name="title" type="text" required value="${esc(tx.title || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
-            <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Amount *', 'المبلغ *'))}</label><input name="amount" type="number" min="1" required value="${Number(tx.amount || 0)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${esc(tx.date || todayISO())}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-            </div>
-            <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Shop Name', 'اسم المحل'))}</label><input name="shopName" type="text" value="${esc(tx.shopName || '')}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Bill Number', 'رقم الفاتورة'))}</label><input name="billNumber" type="text" value="${esc(tx.billNumber || '')}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
-            </div>
-            <div>
-              <label class="block text-xs text-sec mb-1">${esc(L('Bill Photo', 'صورة الفاتورة'))}</label>
-              <div class="flex items-center gap-2.5">
-                <label class="flex-1 h-10 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
-                  <span>📷 ${esc(L('Change Bill Photo', 'تغيير صورة الفاتورة'))}</span>
-                  <input id="expense-bill-photo-input" type="file" accept="image/*" class="hidden" />
-                </label>
-                <img id="expense-bill-photo-preview" src="${esc(tx.billPhoto || '')}" alt="" class="w-10 h-10 rounded-lg object-cover border border-white/20 ${tx.billPhoto ? '' : 'hidden'}" />
+            <input type="hidden" name="category" value="${esc(tx.category || 'Bill')}" />
+            ${isDiesel ? `
+              <div class="grid grid-cols-2 gap-2.5">
+                <div><label class="block text-xs text-sec mb-1">Vehicle</label><input name="vehicle" type="text" value="${esc(tx.vehicle || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+                <div><label class="block text-xs text-sec mb-1">Pump Name</label><input name="pumpName" type="text" value="${esc(tx.pumpName || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
               </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div><label class="block text-xs text-sec mb-1">Litre</label><input name="litre" type="number" step="any" min="0" value="${esc(tx.litre || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+                <div><label class="block text-xs text-sec mb-1">Rate</label><input name="rate" type="number" step="any" min="0" value="${esc(tx.rate || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              </div>
+            ` : `
+              <div class="grid grid-cols-2 gap-2.5">
+                <div><label class="block text-xs text-sec mb-1">Shop Name</label><input name="shopName" type="text" value="${esc(tx.shopName || tx.title || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+                <div><label class="block text-xs text-sec mb-1">Bill Number</label><input name="billNumber" type="text" value="${esc(tx.billNumber || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+              </div>
+              <div>
+                <label class="block text-xs text-sec mb-1">Bill Photo</label>
+                <div class="flex items-center gap-2.5">
+                  <label class="flex-1 h-11 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
+                    <span>📷 Change Bill Photo</span>
+                    <input id="expense-bill-photo-input" type="file" accept="image/*" class="hidden" />
+                  </label>
+                  <img id="expense-bill-photo-preview" src="${esc(tx.billPhoto || '')}" alt="" class="w-11 h-11 rounded-lg object-cover border border-white/20 ${tx.billPhoto ? '' : 'hidden'}" />
+                </div>
+              </div>
+            `}
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">Amount</label><input name="amount" type="number" step="any" min="0" value="${Number(tx.amount || 0)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Date</label><input name="date" type="date" value="${esc(tx.date || todayISO())}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Note', 'ملاحظة'))}</label><textarea name="note" rows="2" class="w-full p-2.5 rounded-xl glass-input text-xs">${esc(tx.note || '')}</textarea></div>
-            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Update Expense', 'تحديث المصروف'))}</button>
+            <div><label class="block text-xs text-sec mb-1">Note</label><textarea name="note" rows="2" class="w-full p-2.5 rounded-xl glass-input text-xs">${esc(tx.note || '')}</textarea></div>
+            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">Update</button>
           </form>`;
       } else if (type === 'bill-photo-preview') {
         const tx = state.transactions.find(x => x.id === extra.txId);
@@ -13987,13 +14695,17 @@ ${oTag}/html>`;
       } else if (type === 'add-staff') {
         title = L('Add Staff Member', 'إضافة موظف');
         content = `
-          <form id="modal-staff-form" class="space-y-3.5">
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Name *', 'الاسم *'))}</label><input name="name" type="text" required placeholder="${esc(L('e.g. Ustad Akram', 'مثال: عمر علي'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+          <form id="modal-staff-form" novalidate class="space-y-3.5">
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Name', 'الاسم'))}</label><input name="name" type="text" placeholder="${esc(L('e.g. Ustad Akram', 'مثال: عمر علي'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Role', 'الوظيفة'))}</label><input name="role" type="text" value="Technician" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Role', 'الوظيفة'))}</label><input name="role" type="text" placeholder="Technician" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
               <div><label class="block text-xs text-sec mb-1">${esc(L('Phone Number', 'رقم الهاتف'))}</label><input name="mobile" type="tel" dir="ltr" placeholder="0300-1234567" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Monthly Salary *', 'الراتب الشهري *'))}</label><input name="salary" type="number" min="0" required placeholder="3500" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Monthly Salary', 'الراتب الشهري'))}</label><input name="salary" type="number" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Advance', 'سلفة'))}</label><input name="advance" type="number" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Save Staff', 'حفظ الموظف'))}</button>
           </form>`;
       } else if (type === 'staff-action' || type === 'edit-staff-log') {
@@ -14005,11 +14717,11 @@ ${oTag}/html>`;
         const isAdv = logType === 'advance';
         title = isEdit ? (isAdv ? L('Edit Advance Entry', 'تعديل السلفة') : L('Edit Salary Payment', 'تعديل دفعة الراتب')) : (isAdv ? L('Give Advance', 'صرف سلفة') : L('Pay Staff Salary', 'دفع راتب الموظف'));
         content = `
-          <form id="modal-staff-log-form" class="space-y-3.5">
+          <form id="modal-staff-log-form" novalidate class="space-y-3.5">
             <input type="hidden" name="logId" value="${esc(log ? log.id : '')}" />
             <input type="hidden" name="staffId" value="${esc(staffId)}" />
             <input type="hidden" name="logType" value="${esc(logType)}" />
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Amount *', 'المبلغ *'))}</label><input name="amount" type="number" min="1" required value="${esc(log ? log.amount : (extra.suggested || ''))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Amount', 'المبلغ'))}</label><input name="amount" type="number" min="0" value="${esc(log ? log.amount : (extra.suggested || ''))}" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             <div class="grid grid-cols-2 gap-2.5">
               <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${esc(log?.date || todayISO())}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
               <div><label class="block text-xs text-sec mb-1">${esc(L('Time', 'الوقت'))}</label><input name="time" type="time" value="${esc(log?.time || nowTime())}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
@@ -14032,14 +14744,14 @@ ${oTag}/html>`;
         if (!st) return;
         title = `${L('Edit / Increase Salary', 'تعديل / زيادة الراتب')}: ${st.name}`;
         content = `
-          <form id="modal-staff-salary-form" class="space-y-3.5">
+          <form id="modal-staff-salary-form" novalidate class="space-y-3.5">
             <input type="hidden" name="staffId" value="${esc(st.id)}" />
             <div class="rounded-2xl bg-white/5 border border-white/10 p-3 text-xs flex justify-between">
               <span class="text-sec">${esc(L('Current Monthly Salary', 'الراتب الشهري الحالي'))}</span>
               <strong class="text-cyan-300 tabular-nums">${esc(fmtRs(st.salary))}</strong>
             </div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('New Monthly Salary *', 'الراتب الشهري الجديد *'))}</label><input name="newSalary" type="number" min="0" required value="${esc(st.salary)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Effective Date *', 'تاريخ السريان *'))}</label><input name="effectiveDate" type="date" required value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('New Monthly Salary', 'الراتب الشهري الجديد'))}</label><input name="newSalary" type="number" min="0" value="${esc(st.salary)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Effective Date', 'تاريخ السريان'))}</label><input name="effectiveDate" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             <div><label class="block text-xs text-sec mb-1">${esc(L('Increment / Revision Note', 'ملاحظة التعديل / الزيادة'))}</label><input name="note" type="text" placeholder="${esc(L('e.g. Annual increment / Promotion', 'مثال: زيادة سنوية / ترقية'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <p class="text-[11px] text-sec">${esc(L('Note: Previous months salary and advance history remains unchanged.', 'ملاحظة: سجل الرواتب والسلف للأشهر السابقة سيبقى دون تغيير.'))}</p>
             <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Save Salary Revision', 'حفظ تعديل الراتب'))}</button>
@@ -14047,11 +14759,19 @@ ${oTag}/html>`;
       } else if (type === 'add-committee') {
         title = L('Add Committee Plan', 'إضافة جمعية');
         content = `
-          <form id="modal-committee-form" class="space-y-3.5">
-            <div><label class="block text-xs text-sec mb-1">${esc(L('Committee Name *', 'اسم الجمعية *'))}</label><input name="name" type="text" required placeholder="${esc(L('e.g. 10 Month Workshop Committee', 'مثال: جمعية 10 أشهر'))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+          <form id="modal-committee-form" novalidate class="space-y-3.5">
+            <div><label class="block text-xs text-sec mb-1">Member Name</label><input name="memberName" type="text" placeholder="Member Name" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Monthly Amount *', 'المبلغ الشهري *'))}</label><input name="monthlyAmount" type="number" min="1" required placeholder="1000" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
-              <div><label class="block text-xs text-sec mb-1">${esc(L('Total Months *', 'عدد الأشهر *'))}</label><input name="totalMonths" type="number" min="1" required value="10" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Number</label><input name="mobile" type="tel" dir="ltr" placeholder="0300-1234567" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Committee Name</label><input name="name" type="text" placeholder="Optional" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">Amount</label><input name="monthlyAmount" type="number" min="0" placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Total Months</label><input name="totalMonths" type="number" min="0" value="10" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">Date</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">Month</label><input name="month" type="text" value="${esc(formatMonthLabel(currentMonthKey()))}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
             </div>
             <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Save Committee', 'حفظ الجمعية'))}</button>
           </form>`;
@@ -14864,6 +15584,200 @@ ${oTag}/html>`;
         saveState();
         render();
         toast(L('Design deleted', 'تم حذف التصميم'), 'info');
+        return;
+      }
+
+      const oldRecBtn = t.closest('[data-open-old-records]');
+      if (oldRecBtn) {
+        ui.recordCatFilter = 'old';
+        ui.recordTimeFilter = 'all';
+        navigateTo('records');
+        return;
+      }
+
+      const qModeBtn = t.closest('[data-quality-mode]');
+      if (qModeBtn) {
+        const mode = qModeBtn.getAttribute('data-quality-mode') || 'ultra';
+        const d3 = getDesigner3D();
+        const isPub = Boolean(ui.publicDesignView && ui.publicDesignView.record);
+        if (isPub) {
+          ui.publicDesignView.record.input = Object.assign({}, ui.publicDesignView.record.input || {}, { qualityMode: mode });
+        } else {
+          const inp = ensureDesignerState();
+          inp.qualityMode = mode;
+        }
+        if (d3 && typeof d3.setQualityMode === 'function') {
+          const canvasEl = document.getElementById(isPub ? 'public-3d-canvas' : 'designer-3d-canvas');
+          d3.setQualityMode(mode, canvasEl || undefined);
+        }
+        render();
+        toast(`3D Quality: ${mode === 'ultra' ? '4K Ultra HD' : mode === 'medium' ? 'Medium' : 'Low (Smooth)'}`, 'info');
+        return;
+      }
+
+      const dViewModeBtn = t.closest('[data-designer-view-mode]');
+      if (dViewModeBtn) {
+        const inp = ensureDesignerState();
+        const nextStyle = dViewModeBtn.getAttribute('data-designer-view-mode') === 'photo' ? 'photo' : '3d';
+        inp.designerViewMode = nextStyle;
+        if (nextStyle === 'photo') inp.qualityMode = 'ultra';
+        const d3 = getDesigner3D();
+        const canvasEl = document.getElementById('designer-3d-canvas');
+        if (d3 && typeof d3.setRenderStyle === 'function' && canvasEl) {
+          d3.setRenderStyle(nextStyle, canvasEl);
+        }
+        render();
+        return;
+      }
+
+      const dNavBtn = t.closest('[data-design-nav]');
+      if (dNavBtn) {
+        const inp = ensureDesignerState();
+        const d3 = getDesigner3D();
+        const total = (d3 && d3.CATALOG_TOTAL) || 120;
+        const dir = dNavBtn.getAttribute('data-design-nav') === 'prev' ? -1 : 1;
+        const nextNum = ((Number(inp.designNumber || 1) - 1 + dir + total) % total) + 1;
+        if (d3 && typeof d3.getDesignAt === 'function') {
+          const cat = d3.getDesignAt(inp.workType, nextNum);
+          applyCatalogDesignToState(inp, cat);
+          toast(`Design ${cat.number} / ${total}: ${cat.name} ✨`, 'success');
+        } else {
+          inp.designNumber = nextNum;
+        }
+        render();
+        return;
+      }
+
+      const loadFavBtn = t.closest('[data-load-fav-id]');
+      if (loadFavBtn) {
+        const fid = loadFavBtn.getAttribute('data-load-fav-id');
+        const fav = (state.favoriteDesigns || []).find(f => f && f.id === fid);
+        if (fav) {
+          const inp = ensureDesignerState();
+          const d3 = getDesigner3D();
+          inp.workType = fav.workType || inp.workType;
+          inp.designNumber = fav.designNumber || 1;
+          if (d3 && typeof d3.getDesignAt === 'function') {
+            applyCatalogDesignToState(inp, d3.getDesignAt(inp.workType, inp.designNumber));
+          }
+          if (fav.colour) inp.colour = fav.colour;
+          if (fav.glass) inp.glass = fav.glass;
+          if (fav.profile) inp.profile = fav.profile;
+          render();
+          toast(`Loaded Favourite: ${fav.name} ★`, 'success');
+        }
+        return;
+      }
+
+      const delFavBtn = t.closest('[data-del-fav-id]');
+      if (delFavBtn) {
+        const fid = delFavBtn.getAttribute('data-del-fav-id');
+        state.favoriteDesigns = (state.favoriteDesigns || []).filter(f => f && f.id !== fid);
+        saveState();
+        render();
+        toast('Removed from Favourites', 'info');
+        return;
+      }
+
+      const kShapeBtn = t.closest('[data-kitchen-shape]');
+      if (kShapeBtn) {
+        const inp = ensureDesignerState();
+        inp.kitchenShape = kShapeBtn.getAttribute('data-kitchen-shape');
+        regenerateKitchenModulesForCurrent(inp, false);
+        render();
+        return;
+      }
+
+      const kColBtn = t.closest('[data-kitchen-colour]');
+      if (kColBtn) {
+        const inp = ensureDesignerState();
+        inp.colour = kColBtn.getAttribute('data-kitchen-colour');
+        render();
+        return;
+      }
+
+      const qGlassBtn = t.closest('[data-quick-glass]');
+      if (qGlassBtn) {
+        const inp = ensureDesignerState();
+        const gVal = qGlassBtn.getAttribute('data-quick-glass');
+        inp.glass = gVal;
+        const d3 = getDesigner3D();
+        if (d3 && typeof d3.getDefaultRates === 'function') {
+          const def = d3.getDefaultRates(inp.profile, gVal);
+          if (!inp.rates) inp.rates = { ...def };
+          inp.rates.glassPerSqFt = def.glassPerSqFt;
+        }
+        render();
+        return;
+      }
+
+      const qShBtn = t.closest('[data-quick-shutters]');
+      if (qShBtn) {
+        const inp = ensureDesignerState();
+        inp.shutters = Math.max(1, Math.min(8, Number(qShBtn.getAttribute('data-quick-shutters')) || 2));
+        render();
+        return;
+      }
+
+      const kDesIdxBtn = t.closest('[data-kitchen-design-idx]');
+      if (kDesIdxBtn) {
+        const idx = Number(kDesIdxBtn.getAttribute('data-kitchen-design-idx'));
+        const inp = ensureDesignerState();
+        const opt = Array.isArray(inp.kitchenDesignOptions) ? inp.kitchenDesignOptions[idx] : null;
+        if (opt) {
+          inp.activeDesignIndex = idx;
+          inp.kitchenPresetId = opt.id;
+          inp.colour = opt.colour;
+          inp.kitchenIncludeOpenShelves = opt.openShelfCount > 0;
+          regenerateKitchenModulesForCurrent(inp, false);
+          render();
+          toast(`Design ${idx + 1}: ${opt.name} ✓`, 'success');
+        }
+        return;
+      }
+
+      const kQuickBtn = t.closest('[data-kitchen-quick]');
+      if (kQuickBtn) {
+        const kind = kQuickBtn.getAttribute('data-kitchen-quick');
+        const d3 = getDesigner3D();
+        if (d3 && typeof d3.addModuleToKitchen === 'function') {
+          const inp = ensureDesignerState();
+          const totalL = Math.max(60, (Number(inp.lengthFt) || 0) * 12 + (Number(inp.lengthIn) || 0));
+          const totalW = Math.max(48, (Number(inp.widthFt) || 0) * 12 + (Number(inp.widthIn) || 0));
+          const totalH = Math.max(72, (Number(inp.heightFt) || 0) * 12 + (Number(inp.heightIn) || 0));
+          inp.kitchenModules = d3.addModuleToKitchen(inp.kitchenModules || [], kind, inp.kitchenShape || 'L-Shape', totalL, totalW, totalH);
+          const added = inp.kitchenModules[inp.kitchenModules.length - 1];
+          if (added) inp.selectedModuleId = added.id;
+          render();
+          toast(`Added ${kind.replace('_', ' ')} ✓`, 'success');
+        }
+        return;
+      }
+
+      const pubIdxBtn = t.closest('[data-public-design-idx]');
+      if (pubIdxBtn && ui.publicDesignView?.record?.input) {
+        const idx = Number(pubIdxBtn.getAttribute('data-public-design-idx'));
+        const pInp = ui.publicDesignView.record.input;
+        const opt = Array.isArray(pInp.kitchenDesignOptions) ? pInp.kitchenDesignOptions[idx] : null;
+        const d3 = getDesigner3D();
+        if (opt && d3) {
+          pInp.activeDesignIndex = idx;
+          pInp.kitchenPresetId = opt.id;
+          pInp.colour = opt.colour;
+          const totalL = Math.max(60, (Number(pInp.lengthFt) || 0) * 12 + (Number(pInp.lengthIn) || 0));
+          const totalW = Math.max(48, (Number(pInp.widthFt) || 0) * 12 + (Number(pInp.widthIn) || 0));
+          const totalH = Math.max(72, (Number(pInp.heightFt) || 0) * 12 + (Number(pInp.heightIn) || 0));
+          pInp.kitchenModules = d3.generateKitchenLayout({
+            shape: pInp.kitchenShape || 'L-Shape',
+            lengthIn: totalL,
+            widthIn: totalW,
+            heightIn: totalH,
+            preset: opt,
+            includeOpenShelves: opt.openShelfCount > 0
+          });
+          pInp.kitchenOpenModuleIds = [];
+          render();
+        }
         return;
       }
 
@@ -15957,6 +16871,106 @@ ${oTag}/html>`;
           d3.resetCamera(el || undefined);
         }
       }
+      else if (act === 'kitchen-new-designs') {
+        const inp = ensureDesignerState();
+        regenerateKitchenModulesForCurrent(inp, true);
+        render();
+        toast('3 New Unique Designs Ready! ✨', 'success');
+      }
+      else if (act === 'designer-toggle-fav') {
+        const inp = ensureDesignerState();
+        const d3 = getDesigner3D();
+        const cat = d3 && d3.getDesignAt ? d3.getDesignAt(inp.workType, inp.designNumber || 1) : null;
+        const fid = cat ? cat.id : `${inp.workType}-${inp.designNumber || 1}`;
+        if (!Array.isArray(state.favoriteDesigns)) state.favoriteDesigns = [];
+        const exists = state.favoriteDesigns.some(f => f && f.id === fid);
+        if (exists) {
+          state.favoriteDesigns = state.favoriteDesigns.filter(f => f && f.id !== fid);
+          toast('Removed from Favourites', 'info');
+        } else {
+          state.favoriteDesigns.unshift({
+            id: fid,
+            workType: inp.workType,
+            designNumber: cat ? cat.number : (inp.designNumber || 1),
+            name: cat ? cat.name : `${inp.colour} ${inp.workType}`,
+            colour: inp.colour,
+            glass: inp.glass,
+            profile: inp.profile,
+            photoUrl: cat ? cat.photoUrl : ((d3 && d3.getRealPhotoForWorkType) ? d3.getRealPhotoForWorkType(inp.workType) : '/designs/kitchen.jpg'),
+            savedAt: Date.now()
+          });
+          toast('Saved to Favourites ★', 'success');
+        }
+        saveState();
+        render();
+      }
+      else if (act === 'designer-toggle-fav-panel') {
+        const inp = ensureDesignerState();
+        inp.showFavoritesPanel = !inp.showFavoritesPanel;
+        render();
+      }
+      else if (act === 'kitchen-open-all') {
+        const d3 = getDesigner3D();
+        const inp = ensureDesignerState();
+        ui.designerAllOpenFlag = !ui.designerAllOpenFlag;
+        if (inp.workType === 'Kitchen Cabinet') {
+          const mods = Array.isArray(inp.kitchenModules) ? inp.kitchenModules : [];
+          inp.kitchenOpenModuleIds = ui.designerAllOpenFlag ? mods.map(m => m.id) : [];
+        } else {
+          inp.kitchenOpenModuleIds = [];
+        }
+        if (d3 && typeof d3.toggleAllModulesOpen === 'function') {
+          d3.toggleAllModulesOpen(Boolean(ui.designerAllOpenFlag), document.getElementById('designer-3d-canvas') || undefined);
+        }
+        updateSelectedInspectorDom();
+      }
+      else if (act === 'kitchen-toggle-selected-open') {
+        const d3 = getDesigner3D();
+        const inp = ensureDesignerState();
+        if (inp.selectedModuleId && d3 && typeof d3.toggleModuleOpen === 'function') {
+          const nowOpen = d3.toggleModuleOpen(inp.selectedModuleId, document.getElementById('designer-3d-canvas') || undefined);
+          const set = new Set(Array.isArray(inp.kitchenOpenModuleIds) ? inp.kitchenOpenModuleIds : []);
+          if (nowOpen) set.add(inp.selectedModuleId); else set.delete(inp.selectedModuleId);
+          inp.kitchenOpenModuleIds = Array.from(set);
+          updateSelectedInspectorDom();
+        }
+      }
+      else if (act === 'kitchen-delete-selected') {
+        const inp = ensureDesignerState();
+        if (inp.selectedModuleId) {
+          inp.kitchenModules = (inp.kitchenModules || []).filter(m => m.id !== inp.selectedModuleId);
+          inp.selectedModuleId = '';
+          render();
+          toast('Cabinet deleted & cutting list updated ✓', 'info');
+        }
+      }
+      else if (act === 'kitchen-resize-w-minus' || act === 'kitchen-resize-w-plus') {
+        const inp = ensureDesignerState();
+        const mod = (inp.kitchenModules || []).find(m => m.id === inp.selectedModuleId);
+        if (mod) {
+          mod.widthIn = Math.max(12, Math.min(60, mod.widthIn + (act === 'kitchen-resize-w-plus' ? 3 : -3)));
+          render();
+        }
+      }
+      else if (act === 'kitchen-resize-h-minus' || act === 'kitchen-resize-h-plus') {
+        const inp = ensureDesignerState();
+        const mod = (inp.kitchenModules || []).find(m => m.id === inp.selectedModuleId);
+        if (mod) {
+          mod.heightIn = Math.max(14, Math.min(96, mod.heightIn + (act === 'kitchen-resize-h-plus' ? 2 : -2)));
+          render();
+        }
+      }
+      else if (act === 'kitchen-move-left' || act === 'kitchen-move-right') {
+        const inp = ensureDesignerState();
+        const mod = (inp.kitchenModules || []).find(m => m.id === inp.selectedModuleId);
+        if (mod) {
+          const maxLen = mod.wall === 'back' || mod.wall === 'island' ? (inp.lengthFt * 12 + inp.lengthIn) : (inp.widthFt * 12 + inp.widthIn);
+          mod.offsetIn = Math.max(0, Math.min(Math.max(0, maxLen - mod.widthIn), mod.offsetIn + (act === 'kitchen-move-right' ? 6 : -6)));
+          render();
+        }
+      }
+      else if (act === 'kitchen-apply-describe') { await runKitchenDescribePrompt(); }
+      else if (act === 'kitchen-mic') { startKitchenMicInput(); }
       else if (act === 'designer-save') {
         const rec = saveCurrentDesignRecord();
         if (rec) { render(); toast(L('Design saved ✓', 'تم حفظ التصميم ✓'), 'success'); }
@@ -15964,6 +16978,28 @@ ${oTag}/html>`;
       else if (act === 'designer-share-link') { await shareDesigner3DLink(); }
       else if (act === 'designer-share-wa') { await shareDesignerOnWhatsApp(); }
       else if (act === 'designer-download-pdf') { await downloadDesignerPdf(); }
+      else if (act === 'designer-save-4k') {
+        const d3 = getDesigner3D();
+        const canvasEl = document.getElementById('designer-3d-canvas') || document.getElementById('public-3d-canvas');
+        if (!d3 || typeof d3.captureSnapshot !== 'function' || !canvasEl) {
+          toast('Open the 3D diagram first to save a 4K image.', 'info');
+        } else {
+          const inp = ensureDesignerState();
+          const png = d3.captureSnapshot(canvasEl);
+          if (png && png.startsWith('data:image')) {
+            const a = document.createElement('a');
+            a.href = png;
+            const slug = String(inp.workType || 'design').replace(/[^a-zA-Z0-9]+/g, '-');
+            a.download = `WA-${slug}-Design-${inp.designNumber || 1}-4K.png`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            toast('4K Ultra HD 3D Photo Saved! 📸', 'success');
+          } else {
+            toast('Could not capture 4K snapshot on this device.', 'error');
+          }
+        }
+      }
       else if (act === 'drive-connect') { await connectGoogleDriveAccount(); }
       else if (act === 'drive-disconnect') { await disconnectGoogleDriveAccount(); }
       else if (act === 'drive-backup') { await startGoogleDriveBackup(); }
@@ -16931,23 +17967,20 @@ ${oTag}/html>`;
 
       if (f.id === 'modal-customer-form') {
         const fd = new FormData(f);
-        const custName = (fd.get('name') || '').toString().trim();
-        const custPhone = (fd.get('mobile') || '').toString().trim();
-        if (!custName) { toast(L('Please enter Customer Name.', 'يرجى إدخال اسم العميل.'), 'error'); return; }
-        if (!custPhone) { toast(L('Please enter Phone Number.', 'يرجى إدخال رقم الهاتف.'), 'error'); return; }
+        const rawName = (fd.get('name') || '').toString().trim();
+        const rawPhone = (fd.get('mobile') || '').toString().trim();
+        const custName = rawName || `Customer ${state.customers.length + 1}`;
+        const custPhone = rawPhone || 'No Number';
         let selectedWorks = [];
         try {
           selectedWorks = JSON.parse((fd.get('workItemsJson') || '[]').toString());
         } catch { selectedWorks = []; }
-        if (!Array.isArray(selectedWorks) || selectedWorks.length === 0) {
-          toast(L('Please select at least 1 Work Type.', 'يرجى اختيار نوع عمل واحد على الأقل.'), 'error');
-          return;
-        }
-        const total = Number(fd.get('totalBill') || 0);
-        if (isNaN(total) || total < 0) { toast(L('Enter a valid Total Bill Amount.', 'أدخل مبلغ الفاتورة الإجمالي الصحيح.'), 'error'); return; }
-        const advance = Math.max(0, Number(fd.get('advance') || 0));
+        if (!Array.isArray(selectedWorks)) selectedWorks = [];
+        const total = Math.max(0, Number(fd.get('totalBill') || 0) || 0);
+        const advance = Math.max(0, Number(fd.get('advance') || 0) || 0);
         const customerId = uid('cust');
-        const itemName = selectedWorks.join(', ');
+        const description = (fd.get('workDesc') || '').toString().trim();
+        const itemName = selectedWorks.length ? selectedWorks.join(', ') : (description || 'General Work');
         state.customers.push({
           id: customerId,
           name: custName,
@@ -16957,7 +17990,6 @@ ${oTag}/html>`;
           openingBalance: 0,
           createdAt: new Date().toISOString()
         });
-        const description = (fd.get('workDesc') || '').toString().trim();
         const date = todayISO();
         const time = nowTime();
         const orderId = uid('ord');
@@ -16995,7 +18027,7 @@ ${oTag}/html>`;
           });
         }
         maybeAutoCompleteCustomer(customerId, true);
-        saveState(); closeModal(); render(); toast(L('Customer & Work saved ✓', 'تم حفظ العميل والعمل ✓'), 'success'); return;
+        saveState(); closeModal(); render(); toast(L('Customer saved ✓', 'تم حفظ العميل ✓'), 'success'); return;
       }
 
       if (f.id === 'modal-edit-customer-form') {
@@ -17003,28 +18035,23 @@ ${oTag}/html>`;
         const customerId = (fd.get('customerId') || '').toString();
         const c = state.customers.find(x => x.id === customerId);
         if (!c) { closeModal(); return; }
-        const custName = (fd.get('name') || '').toString().trim();
-        const custPhone = (fd.get('mobile') || '').toString().trim();
-        if (!custName) { toast(L('Please enter Customer Name.', 'يرجى إدخال اسم العميل.'), 'error'); return; }
-        if (!custPhone) { toast(L('Please enter Phone Number.', 'يرجى إدخال رقم الهاتف.'), 'error'); return; }
+        const custName = (fd.get('name') || '').toString().trim() || c.name || 'Customer';
+        const custPhone = (fd.get('mobile') || '').toString().trim() || 'No Number';
         let selectedWorks = [];
         try {
           selectedWorks = JSON.parse((fd.get('workItemsJson') || '[]').toString());
         } catch { selectedWorks = []; }
-        if (!Array.isArray(selectedWorks) || selectedWorks.length === 0) {
-          toast(L('Please select at least 1 Work Type.', 'يرجى اختيار نوع عمل واحد على الأقل.'), 'error');
-          return;
-        }
+        if (!Array.isArray(selectedWorks)) selectedWorks = [];
         c.name = custName;
         c.mobile = custPhone;
         c.address = (fd.get('address') || '').toString().trim();
         c.workItems = [...selectedWorks];
         const custOrders = state.orders.filter(o => o.customerId === customerId);
-        if (custOrders.length === 1) {
+        if (custOrders.length === 1 && selectedWorks.length) {
           custOrders[0].workItems = [...selectedWorks];
           custOrders[0].itemName = selectedWorks.join(', ');
         }
-        saveState(); closeModal(); render(); toast(L('Customer & Work updated ✓', 'تم تحديث العميل والعمل ✓'), 'success'); return;
+        saveState(); closeModal(); render(); toast(L('Customer updated ✓', 'تم تحديث العميل ✓'), 'success'); return;
       }
 
       if (f.id === 'modal-work-form') {
@@ -17033,17 +18060,12 @@ ${oTag}/html>`;
         try {
           selectedWorks = JSON.parse((fd.get('workItemsJson') || '[]').toString());
         } catch { selectedWorks = []; }
-        if (!Array.isArray(selectedWorks) || selectedWorks.length === 0) {
-          toast(L('Please select at least 1 Work Type.', 'يرجى اختيار نوع عمل واحد على الأقل.'), 'error');
-          return;
-        }
-        let customerId = fd.get('customerId').toString();
+        if (!Array.isArray(selectedWorks)) selectedWorks = [];
+        let customerId = (fd.get('customerId') || '__new__').toString();
         let custName = '';
         if (customerId === '__new__') {
-          const newName = (fd.get('newCustName') || '').toString().trim();
-          const newMob = (fd.get('newCustMobile') || '').toString().trim();
-          if (!newName) { toast(L('Please enter customer name.', 'يرجى إدخال اسم العميل.'), 'error'); return; }
-          if (!newMob) { toast(L('Please enter phone number.', 'يرجى إدخال رقم الهاتف.'), 'error'); return; }
+          const newName = (fd.get('newCustName') || '').toString().trim() || `Customer ${state.customers.length + 1}`;
+          const newMob = (fd.get('newCustMobile') || '').toString().trim() || 'No Number';
           const newCust = {
             id: uid('cust'),
             name: newName,
@@ -17059,19 +18081,18 @@ ${oTag}/html>`;
         } else {
           const existingCust = state.customers.find(c => c.id === customerId);
           custName = existingCust?.name || 'Customer';
-          if (existingCust) {
+          if (existingCust && selectedWorks.length) {
             const merged = new Set([...(Array.isArray(existingCust.workItems) ? existingCust.workItems : []), ...selectedWorks]);
             existingCust.workItems = Array.from(merged);
           }
         }
-        const total = Number(fd.get('totalBill') || 0);
-        if (isNaN(total) || total < 0) { toast(L('Enter a valid Total Bill Amount.', 'أدخل مبلغ الفاتورة الإجمالي الصحيح.'), 'error'); return; }
-        const advance = Math.max(0, Number(fd.get('advance') || 0));
-        const date = fd.get('date').toString() || todayISO();
+        const total = Math.max(0, Number(fd.get('totalBill') || 0) || 0);
+        const advance = Math.max(0, Number(fd.get('advance') || 0) || 0);
+        const date = (fd.get('date') || '').toString() || todayISO();
         if (isDateInClosedMonth(date)) { toast(L('Work order cannot be added in a closed month 🔒', 'لا يمكن إضافة طلب عمل في شهر مغلق 🔒'), 'error'); return; }
         const time = fd.get('time').toString() || nowTime();
-        const itemName = selectedWorks.join(', ');
         const description = (fd.get('workDesc') || '').toString().trim();
+        const itemName = selectedWorks.length ? selectedWorks.join(', ') : (description || 'General Work');
         const orderId = uid('ord');
 
         state.orders.push({
@@ -17288,20 +18309,51 @@ ${oTag}/html>`;
 
       if (f.id === 'modal-tx-form') {
         const fd = new FormData(f);
-        const txDate = fd.get('date').toString() || todayISO();
+        const txType = (fd.get('type') || 'expense').toString();
+        const txCat = (fd.get('category') || (txType === 'expense' ? 'Bill' : 'Other Income')).toString();
+        const txDate = (fd.get('date') || '').toString() || todayISO();
         if (isDateInClosedMonth(txDate)) { toast(L('Transactions cannot be added in a closed month 🔒', 'لا يمكن إضافة معاملة في شهر مغلق 🔒'), 'error'); return; }
+
+        if (txType === 'expense' && txCat === 'Diesel') {
+          const litre = Math.max(0, Number(fd.get('litre') || 0) || 0);
+          const rate = Math.max(0, Number(fd.get('rate') || 0) || 0);
+          const rawAmt = (fd.get('amount') || '').toString().trim();
+          const amount = rawAmt !== '' ? (Math.max(0, Number(rawAmt) || 0)) : Math.round(litre * rate);
+          const vehicle = (fd.get('vehicle') || '').toString().trim();
+          const pumpName = (fd.get('pumpName') || '').toString().trim();
+          const note = (fd.get('note') || '').toString().trim();
+          const title = [vehicle, pumpName].filter(Boolean).join(' - ') || (litre > 0 ? `Diesel ${litre}L` : 'Diesel Entry');
+          state.transactions.push({
+            id: uid('tx'), type: 'expense', category: 'Diesel',
+            title, amount, litre, rate, vehicle, pumpName, note,
+            date: txDate, time: nowTime(), createdAt: new Date().toISOString()
+          });
+          saveState(); closeModal(); render(); toast('Diesel saved ✓', 'success'); return;
+        }
+
+        const rawShop = (fd.get('shopName') || '').toString().trim();
+        const billNumber = (fd.get('billNumber') || '').toString().trim();
+        const note = (fd.get('note') || '').toString().trim();
+        const rawTitle = (fd.get('title') || '').toString().trim();
+        const isBill = txType === 'expense' && txCat === 'Bill';
+        const shopName = isBill ? (rawShop || 'Unknown Shop') : rawShop;
+        const finalTitle = rawTitle || (isBill ? `${shopName}${billNumber ? ' #' + billNumber : ''}` : (txType === 'income' ? 'Income' : txCat));
+        const amount = Math.max(0, Number(fd.get('amount') || 0) || 0);
+
         state.transactions.push({
           id: uid('tx'),
-          type: fd.get('type').toString(),
-          category: fd.get('category').toString(),
-          title: fd.get('title').toString().trim(),
-          amount: Number(fd.get('amount') || 0),
+          type: txType,
+          category: txCat,
+          title: finalTitle,
+          amount,
+          paidAmount: amount,
           date: txDate,
           time: nowTime(),
-          shopName: (fd.get('shopName') || '').toString().trim(),
-          billNumber: (fd.get('billNumber') || '').toString().trim(),
+          shopName,
+          billNumber,
           billPhoto: ui.expenseDraftPhoto || '',
-          note: (fd.get('note') || '').toString().trim(),
+          note,
+          isBill,
           createdAt: new Date().toISOString()
         });
         ui.expenseDraftPhoto = '';
@@ -17318,17 +18370,36 @@ ${oTag}/html>`;
           toast(L('Expenses in a closed month cannot be edited 🔒', 'لا يمكن تعديل مصاريف شهر مغلق 🔒'), 'error');
           return;
         }
-        tx.category = (fd.get('category') || tx.category || 'Other Expense').toString();
-        tx.title = (fd.get('title') || '').toString().trim();
-        tx.amount = Number(fd.get('amount') || 0);
+        const cat = (fd.get('category') || tx.category || 'Bill').toString();
+        tx.category = cat;
         tx.date = txDate;
-        tx.shopName = (fd.get('shopName') || '').toString().trim();
-        tx.billNumber = (fd.get('billNumber') || '').toString().trim();
-        tx.billPhoto = ui.expenseDraftPhoto !== undefined ? ui.expenseDraftPhoto : (tx.billPhoto || '');
         tx.note = (fd.get('note') || '').toString().trim();
+
+        if (cat === 'Diesel') {
+          const litre = Math.max(0, Number(fd.get('litre') || 0) || 0);
+          const rate = Math.max(0, Number(fd.get('rate') || 0) || 0);
+          const rawAmt = (fd.get('amount') || '').toString().trim();
+          tx.litre = litre;
+          tx.rate = rate;
+          tx.amount = rawAmt !== '' ? Math.max(0, Number(rawAmt) || 0) : Math.round(litre * rate);
+          tx.vehicle = (fd.get('vehicle') || '').toString().trim();
+          tx.pumpName = (fd.get('pumpName') || '').toString().trim();
+          tx.title = [tx.vehicle, tx.pumpName].filter(Boolean).join(' - ') || (litre > 0 ? `Diesel ${litre}L` : 'Diesel Entry');
+        } else {
+          const rawShop = (fd.get('shopName') || '').toString().trim();
+          const isBillCat = cat === 'Bill';
+          tx.shopName = isBillCat ? (rawShop || 'Unknown Shop') : rawShop;
+          tx.billNumber = (fd.get('billNumber') || '').toString().trim();
+          tx.amount = Math.max(0, Number(fd.get('amount') || 0) || 0);
+          tx.paidAmount = tx.amount;
+          tx.title = isBillCat
+            ? `${tx.shopName}${tx.billNumber ? ' #' + tx.billNumber : ''}`
+            : (rawShop ? `${rawShop}${tx.billNumber ? ' #' + tx.billNumber : ''}` : (tx.title || cat));
+          tx.billPhoto = ui.expenseDraftPhoto !== undefined ? ui.expenseDraftPhoto : (tx.billPhoto || '');
+        }
         tx.updatedAt = new Date().toISOString();
         ui.expenseDraftPhoto = '';
-        saveState(); closeModal(); render(); toast(L('Expense updated ✓', 'تم تحديث المصروف ✓'), 'success'); return;
+        saveState(); closeModal(); render(); toast(L('Updated ✓', 'تم التحديث ✓'), 'success'); return;
       }
 
       if (f.id === 'modal-complete-work-stock-form') {
@@ -17549,14 +18620,27 @@ ${oTag}/html>`;
 
       if (f.id === 'modal-staff-form') {
         const fd = new FormData(f);
+        const stName = (fd.get('name') || '').toString().trim() || `Staff ${state.staff.length + 1}`;
+        const stMobile = (fd.get('mobile') || '').toString().trim() || 'No Number';
+        const stSalary = Math.max(0, Number(fd.get('salary') || 0) || 0);
+        const stAdv = Math.max(0, Number(fd.get('advance') || 0) || 0);
+        const stDate = (fd.get('date') || '').toString() || todayISO();
+        const stId = uid('stf');
         state.staff.push({
-          id: uid('stf'),
-          name: fd.get('name').toString().trim(),
-          role: fd.get('role').toString().trim(),
-          mobile: fd.get('mobile').toString().trim(),
-          salary: Number(fd.get('salary') || 0),
+          id: stId,
+          name: stName,
+          role: (fd.get('role') || '').toString().trim() || 'Technician',
+          mobile: stMobile,
+          salary: stSalary,
+          date: stDate,
           createdAt: new Date().toISOString()
         });
+        if (stAdv > 0) {
+          const logId = uid('sl');
+          const txId = uid('tx');
+          state.staffLogs.push({ id: logId, staffId: stId, type: 'advance', amount: stAdv, date: stDate, time: nowTime(), note: 'Initial Advance', forMonth: '', method: 'Cash', txId, createdAt: new Date().toISOString() });
+          state.transactions.push({ id: txId, type: 'expense', category: 'Salary', title: `${stName} (Advance)`, amount: stAdv, date: stDate, time: nowTime(), staffId: stId, staffLogId: logId, createdAt: new Date().toISOString() });
+        }
         saveState(); closeModal(); render(); toast(L('Staff added ✓', 'تمت إضافة الموظف ✓'), 'success'); return;
       }
 
@@ -17624,11 +18708,18 @@ ${oTag}/html>`;
 
       if (f.id === 'modal-committee-form') {
         const fd = new FormData(f);
+        const memberName = (fd.get('memberName') || '').toString().trim();
+        const rawName = (fd.get('name') || '').toString().trim();
+        const cName = rawName || memberName || `Committee ${state.committees.length + 1}`;
         state.committees.push({
           id: uid('com'),
-          name: fd.get('name').toString().trim(),
-          monthlyAmount: Number(fd.get('monthlyAmount') || 0),
-          totalMonths: Number(fd.get('totalMonths') || 10),
+          name: cName,
+          memberName,
+          mobile: (fd.get('mobile') || '').toString().trim(),
+          monthlyAmount: Math.max(0, Number(fd.get('monthlyAmount') || 0) || 0),
+          totalMonths: Math.max(0, Number(fd.get('totalMonths') || 10) || 0),
+          date: (fd.get('date') || '').toString() || todayISO(),
+          month: (fd.get('month') || '').toString().trim(),
           paidMonths: 0,
           createdAt: new Date().toISOString()
         });
@@ -18223,6 +19314,10 @@ ${oTag}/html>`;
         if (btn) btn.disabled = String(t.value || '').trim() !== 'DELETE';
         return;
       }
+      if (t.id === 'kitchen-describe-input') {
+        ensureDesignerState().kitchenDescribeText = t.value;
+        return;
+      }
       if (t.hasAttribute && t.hasAttribute('data-designer-field')) {
         const field = t.getAttribute('data-designer-field');
         const inp = ensureDesignerState();
@@ -18233,6 +19328,9 @@ ${oTag}/html>`;
         if (t.tagName === 'SELECT' || t.type === 'checkbox') return;
         const numVal = t.value === '' ? 0 : Math.max(0, Number(t.value || 0));
         inp[field] = Number.isFinite(numVal) ? numVal : 0;
+        if (inp.workType === 'Kitchen Cabinet' && ['lengthFt', 'lengthIn', 'widthFt', 'widthIn', 'heightFt', 'heightIn'].includes(field)) {
+          regenerateKitchenModulesForCurrent(inp, false);
+        }
         const d3 = getDesigner3D();
         let pos = null;
         try { pos = t.selectionStart; } catch (err) {}
@@ -18579,12 +19677,54 @@ ${oTag}/html>`;
         }
         return;
       }
+      if (t.id === 'kitchen-selected-type-sel') {
+        const inp = ensureDesignerState();
+        const mod = (inp.kitchenModules || []).find(m => m.id === inp.selectedModuleId);
+        if (mod) {
+          const nextType = t.value;
+          mod.type = nextType;
+          mod.label = nextType === 'drawer_stack' ? 'Drawers' : nextType === 'sink' ? 'Sink Unit' : nextType === 'stove' ? 'Stove Unit' : nextType === 'open_shelf' ? 'Open Shelf' : nextType === 'glass_upper' ? 'Glass Upper' : nextType === 'plain_upper' ? 'Upper Cab' : nextType === 'tall_unit' ? 'Tall Unit' : nextType === 'fridge' ? 'Fridge Space' : 'Base Cab';
+          mod.zone = (nextType === 'glass_upper' || nextType === 'plain_upper') ? 'upper' : ((nextType === 'tall_unit' || nextType === 'fridge') ? 'tall' : 'base');
+          mod.hasGlass = nextType === 'glass_upper';
+          mod.drawers = nextType === 'drawer_stack' ? 3 : (nextType === 'stove' ? 2 : 0);
+          mod.shutters = (nextType === 'drawer_stack' || nextType === 'open_shelf' || nextType === 'fridge') ? 0 : (mod.widthIn >= 24 ? 2 : 1);
+          mod.elevIn = mod.zone === 'upper' ? 54 : 0;
+          mod.heightIn = mod.zone === 'tall' ? 84 : (mod.zone === 'upper' ? 28 : 34);
+          mod.depthIn = mod.zone === 'upper' ? 14 : (nextType === 'fridge' ? 26 : 24);
+          render();
+        }
+        return;
+      }
       if (t.hasAttribute && t.hasAttribute('data-designer-field') && (t.tagName === 'SELECT' || t.type === 'checkbox')) {
         const field = t.getAttribute('data-designer-field');
         const inp = ensureDesignerState();
+        const d3 = getDesigner3D();
         inp[field] = t.type === 'checkbox' ? Boolean(t.checked) : t.value;
+        if (field === 'workType') {
+          // Keep AI description text, colour, glass, quality & customer name SAFE!
+          // Only apply proportional default sizes & profile for the new work type.
+          if (d3 && typeof d3.getDefaultDimensionsForWorkType === 'function') {
+            const def = d3.getDefaultDimensionsForWorkType(inp.workType);
+            inp.lengthFt = def.lengthFt; inp.lengthIn = 0;
+            inp.widthFt = def.widthFt; inp.widthIn = 0;
+            inp.heightFt = def.heightFt; inp.heightIn = 0;
+            inp.shutters = def.shutters;
+            inp.profile = def.profile;
+            inp.hasJali = def.hasJali;
+            if (typeof d3.getDefaultRates === 'function') {
+              const rDef = d3.getDefaultRates(inp.profile, inp.glass);
+              if (!inp.rates) inp.rates = { ...rDef };
+              inp.rates.aluminiumPerFt = rDef.aluminiumPerFt;
+            }
+          }
+          inp.designNumber = 1;
+          inp.kitchenOpenModuleIds = [];
+          ui.designerAllOpenFlag = false;
+          if (inp.workType === 'Kitchen Cabinet') {
+            regenerateKitchenModulesForCurrent(inp, !Array.isArray(inp.kitchenDesignOptions) || inp.kitchenDesignOptions.length !== 3);
+          }
+        }
         if (field === 'profile' || field === 'glass') {
-          const d3 = getDesigner3D();
           if (d3 && typeof d3.getDefaultRates === 'function') {
             const def = d3.getDefaultRates(inp.profile, inp.glass);
             if (!inp.rates) inp.rates = { ...def };
