@@ -29,6 +29,7 @@ import {
   getDocs,
   getDocsFromServer,
   updateDoc,
+  deleteDoc,
   onSnapshot,
   Bytes,
   query,
@@ -317,7 +318,7 @@ function countWorkshopRecords(dataObj: Record<string, unknown>): number {
     'customers', 'orders', 'customerPayments', 'transactions', 'stock',
     'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs',
     'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments',
-    'committees', 'archivedReports'
+    'committees', 'archivedReports', 'aluminumDesigns'
   ];
   let total = 0;
   for (const k of keys) {
@@ -346,6 +347,7 @@ function buildAdminSnapshotObject(appState: Record<string, unknown>): Record<str
     rentPayments: Array.isArray(appState.rentPayments) ? appState.rentPayments : [],
     committees: Array.isArray(appState.committees) ? appState.committees : [],
     archivedReports: Array.isArray(appState.archivedReports) ? appState.archivedReports : [],
+    aluminumDesigns: Array.isArray(appState.aluminumDesigns) ? appState.aluminumDesigns : [],
     monthlyStockReport: appState.monthlyStockReport && typeof appState.monthlyStockReport === 'object' ? appState.monthlyStockReport : {},
     lastActiveMonth: typeof appState.lastActiveMonth === 'string' ? appState.lastActiveMonth : '',
     kyc: appState.kyc && typeof appState.kyc === 'object' ? appState.kyc : {}
@@ -1211,6 +1213,7 @@ export const dkCloud = {
       rentPayments: appState.rentPayments || [],
       committees: appState.committees || [],
       archivedReports: appState.archivedReports || [],
+      aluminumDesigns: Array.isArray(appState.aluminumDesigns) ? appState.aluminumDesigns : [],
       monthlyStockReport: appState.monthlyStockReport && typeof appState.monthlyStockReport === 'object' ? appState.monthlyStockReport : {},
       lastActiveMonth: appState.lastActiveMonth || ''
     };
@@ -1417,7 +1420,7 @@ export const dkCloud = {
 
   async saveBackupSnapshot(
     uid: string,
-    kind: 'daily' | 'manual',
+    kind: 'daily' | 'manual' | 'auto_close' | 'pre_delete',
     dateKey: string,
     label: string,
     payloadObj: Record<string, unknown>
@@ -1426,7 +1429,14 @@ export const dkCloud = {
       throw new Error('AUTH_SESSION_CHANGED');
     }
     const now = Date.now();
-    const id = kind === 'daily' ? `daily_${dateKey}` : `manual_${now}`;
+    const id =
+      kind === 'daily'
+        ? `daily_${dateKey}`
+        : kind === 'auto_close'
+          ? `auto_close_${now}`
+          : kind === 'pre_delete'
+            ? `pre_delete_${now}`
+            : `manual_${now}`;
     let payloadJson = JSON.stringify(payloadObj);
     if (payloadJson.length > VAULT_MAX_BYTES) {
       const d = { ...(payloadObj.data as Record<string, unknown>) };
@@ -1435,6 +1445,14 @@ export const dkCloud = {
       }
       if (d.settings && typeof d.settings === 'object') {
         d.settings = { ...(d.settings as Record<string, unknown>), customLogo: '' };
+      }
+      if (Array.isArray(d.transactions)) {
+        d.transactions = d.transactions.map((t: unknown) => {
+          if (t && typeof t === 'object' && 'billPhoto' in (t as Record<string, unknown>)) {
+            return { ...(t as Record<string, unknown>), billPhoto: '' };
+          }
+          return t;
+        });
       }
       payloadJson = JSON.stringify({ ...payloadObj, data: d });
     }
@@ -1478,18 +1496,270 @@ export const dkCloud = {
       handleFirestoreError(err, OperationType.UPDATE, userPath);
     }
 
-    if (kind === 'manual') {
+    if (kind === 'manual' || kind === 'pre_delete') {
       await this.appendAdminActivityLog({
         uid,
         userName: snapName,
-        action: 'MANUAL_BACKUP',
+        action: kind === 'pre_delete' ? 'AUTO_BACKUP' : 'MANUAL_BACKUP',
         performedBy: snapActor,
         performedByRole: 'user',
-        details: `Manual JSON snapshot saved (${dateKey}).`
+        details: kind === 'pre_delete'
+          ? `Pre-delete safety backup saved (${dateKey}).`
+          : `Manual JSON snapshot saved (${dateKey}).`
       });
     }
 
     return now;
+  },
+
+  async listUserBackups(uid: string): Promise<Array<{
+    id: string;
+    kind: string;
+    dateKey: string;
+    label: string;
+    createdAt: number;
+    sizeBytes: number;
+    recordCount: number;
+    payloadJson: string;
+  }>> {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) return [];
+    const backupsPath = `users/${uid}/backups`;
+    try {
+      const q = query(collection(db, 'users', uid, 'backups'), orderBy('createdAt', 'desc'), limit(50));
+      const snaps = await this._getDocsServerFirst(q);
+      return snaps.docs.map((s) => {
+        const d = s.data();
+        const pj = String(d.payloadJson || '{}');
+        let rc = 0;
+        try {
+          const parsed = JSON.parse(pj);
+          const inner = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed) as Record<string, unknown>;
+          rc = countWorkshopRecords(inner);
+        } catch {
+          rc = 0;
+        }
+        return {
+          id: String(d.id || s.id),
+          kind: String(d.kind || 'daily'),
+          dateKey: String(d.dateKey || ''),
+          label: String(d.label || d.dateKey || ''),
+          createdAt: Number(d.createdAt || 0),
+          sizeBytes: pj.length,
+          recordCount: rc,
+          payloadJson: pj
+        };
+      });
+    } catch (err) {
+      if (!auth.currentUser || auth.currentUser.uid !== uid) return [];
+      handleFirestoreError(err, OperationType.LIST, backupsPath);
+    }
+  },
+
+  async deleteAllUserData(uid: string): Promise<{ deletedAt: number }> {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      throw new Error('AUTH_SESSION_CHANGED');
+    }
+    const now = Date.now();
+    // Clear live vault shards (keep auth profile doc clean with 0 counts so rules allow safe updates)
+    const emptyCore = { settings: {}, customers: [], orders: [], customerPayments: [] };
+    const emptyLedger = { transactions: [], suppliers: [], supplierEntries: [], partyPayments: [] };
+    const emptyOps = {
+      stock: [],
+      staff: [],
+      staffLogs: [],
+      salaryHistory: [],
+      messEntries: [],
+      rentRecords: [],
+      rentPayments: [],
+      committees: [],
+      archivedReports: [],
+      aluminumDesigns: [],
+      monthlyStockReport: {},
+      lastActiveMonth: ''
+    };
+    const shards: Array<{ id: 'core' | 'ledger' | 'operations'; payloadJson: string }> = [
+      { id: 'core', payloadJson: JSON.stringify(emptyCore) },
+      { id: 'ledger', payloadJson: JSON.stringify(emptyLedger) },
+      { id: 'operations', payloadJson: JSON.stringify(emptyOps) }
+    ];
+    for (const shard of shards) {
+      await setDoc(doc(db, 'users', uid, 'vault', shard.id), {
+        uid,
+        docType: shard.id,
+        payloadJson: shard.payloadJson,
+        updatedAt: now
+      }).catch(() => {});
+    }
+    try {
+      const pSnap = await getDoc(doc(db, 'users', uid)).catch(() => null);
+      if (pSnap && pSnap.exists()) {
+        const pd = pSnap.data();
+        await setDoc(doc(db, 'users', uid), {
+          ...pd,
+          uid,
+          totalKhataAmount: 0,
+          totalPendingAmount: 0,
+          customerCount: 0,
+          lastSyncAt: now,
+          updatedAt: now
+        });
+      }
+    } catch {
+      /* non-fatal */
+    }
+    return { deletedAt: now };
+  },
+
+  watchUserVaultLive(
+    uid: string,
+    onUpdate: (mergedVault: Record<string, unknown>, updatedAt: number) => void,
+    onError?: (err: unknown) => void
+  ): () => void {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      return () => {};
+    }
+    const shardMap: Record<string, Record<string, unknown>> = {};
+    let maxUpdatedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    const unsub = onSnapshot(
+      collection(db, 'users', uid, 'vault'),
+      (snaps) => {
+        if (closed) return;
+        let hasFromServer = false;
+        snaps.docs.forEach((d) => {
+          const data = d.data();
+          const docId = String(data.docType || d.id);
+          const uAt = Number(data.updatedAt || 0);
+          if (uAt > maxUpdatedAt) maxUpdatedAt = uAt;
+          if (!d.metadata.hasPendingWrites) hasFromServer = true;
+          if (typeof data.payloadJson === 'string' && data.payloadJson.length >= 2) {
+            try {
+              shardMap[docId] = JSON.parse(data.payloadJson) as Record<string, unknown>;
+            } catch {
+              /* ignore */
+            }
+          }
+        });
+        if (!hasFromServer || snaps.empty) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (closed) return;
+          const merged: Record<string, unknown> = {};
+          for (const sid of ['core', 'ledger', 'operations', 'kyc']) {
+            if (shardMap[sid]) Object.assign(merged, shardMap[sid]);
+          }
+          onUpdate(merged, maxUpdatedAt);
+        }, 120);
+      },
+      (err) => {
+        if (onError) onError(err);
+      }
+    );
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      unsub();
+    };
+  },
+
+  async saveSharedDesign(design: {
+    id?: string;
+    shopName?: string;
+    shopPhone?: string;
+    customerName: string;
+    workType: string;
+    designObj: Record<string, unknown>;
+    totalPrice: number;
+  }): Promise<{ id: string; url: string }> {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Please sign in first to share a 3D link.');
+    const now = Date.now();
+    const rawId = design.id && /^[a-zA-Z0-9_-]{6,48}$/.test(design.id)
+      ? design.id
+      : this._randomSafeId('d_', 10).toLowerCase();
+    const designJson = JSON.stringify(design.designObj);
+    if (designJson.length > 118000) {
+      throw new Error('Design payload is too large to share.');
+    }
+    const payload = {
+      id: rawId,
+      ownerUid: user.uid,
+      shopName: String(design.shopName || 'Warsha Aluminium').slice(0, 120),
+      shopPhone: String(design.shopPhone || '').slice(0, 40),
+      customerName: String(design.customerName || 'Customer').slice(0, 120),
+      workType: String(design.workType || 'Sliding Window').slice(0, 80),
+      designJson,
+      totalPrice: Math.round(Number(design.totalPrice || 0)),
+      createdAt: now,
+      updatedAt: now
+    };
+    const path = `sharedDesigns/${rawId}`;
+    try {
+      const ref = doc(db, 'sharedDesigns', rawId);
+      const existing = await getDoc(ref).catch(() => null);
+      if (existing && existing.exists() && String(existing.data()?.ownerUid || '') === user.uid) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: Number(existing.data()?.createdAt || now)
+        });
+      } else {
+        await setDoc(ref, payload);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://wa-digital-khata.vercel.app';
+    return { id: rawId, url: `${origin}/view/${rawId}` };
+  },
+
+  async getSharedDesign(designId: string): Promise<{
+    id: string;
+    ownerUid: string;
+    shopName: string;
+    shopPhone: string;
+    customerName: string;
+    workType: string;
+    designObj: Record<string, unknown>;
+    totalPrice: number;
+    createdAt: number;
+  } | null> {
+    const cleanId = String(designId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,64}$/.test(cleanId)) return null;
+    const ref = doc(db, 'sharedDesigns', cleanId);
+    try {
+      const snap = await this._getDocServerFirst(ref);
+      if (!snap.exists()) return null;
+      const d = snap.data();
+      let designObj: Record<string, unknown> = {};
+      try {
+        designObj = JSON.parse(String(d.designJson || '{}'));
+      } catch {
+        designObj = {};
+      }
+      return {
+        id: String(d.id || cleanId),
+        ownerUid: String(d.ownerUid || ''),
+        shopName: String(d.shopName || 'Warsha Aluminium'),
+        shopPhone: String(d.shopPhone || ''),
+        customerName: String(d.customerName || 'Customer'),
+        workType: String(d.workType || 'Sliding Window'),
+        designObj,
+        totalPrice: Number(d.totalPrice || 0),
+        createdAt: Number(d.createdAt || 0)
+      };
+    } catch (err) {
+      console.warn('getSharedDesign warning:', err);
+      return null;
+    }
+  },
+
+  async deleteSharedDesign(designId: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) return;
+    const cleanId = String(designId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,64}$/.test(cleanId)) return;
+    await deleteDoc(doc(db, 'sharedDesigns', cleanId)).catch(() => {});
   },
 
   async restoreLatestBackup(uid: string): Promise<{ payload: Record<string, unknown>; label: string; createdAt: number } | null> {
@@ -1845,77 +2115,14 @@ export const dkCloud = {
     const hasAnyApprovedDevice = existingDevices.some((d) => d.status === 'approved');
     const profileHasActiveBinding = Boolean(String(profileData.activeDeviceId || '').trim());
 
-    // Same device reopening app with matching active binding OR previously approved (not revoked) device
-    if (
-      (myDevice && myDevice.status === 'approved') ||
-      (!hasAnyApprovedDevice && !profileHasActiveBinding)
-    ) {
-      const isFirstDevice = !hasAnyApprovedDevice && !profileHasActiveBinding;
-      // Preserve existing active sessionId if this is just an app reopen on the already-active device
-      if (
-        !isFirstDevice &&
-        deviceMeta.recordHistory === false &&
-        String(profileData.activeDeviceId || '') === deviceMeta.deviceId &&
-        String(profileData.activeSessionId || '') &&
-        (!deviceMeta.localSessionId || deviceMeta.localSessionId === String(profileData.activeSessionId || ''))
-      ) {
-        return {
-          status: 'approved',
-          sessionId: String(profileData.activeSessionId),
-          sessionVersion: Number(profileData.sessionVersion || 1),
-          isFirstDevice: false
-        };
-      }
-      const { sessionId, sessionVersion } = await this._bindApprovedDeviceAsSoleActive(
-        uid,
-        profileData,
-        deviceMeta,
-        existingDevices,
-        deviceMeta.recordHistory !== false
-      );
-      return { status: 'approved', sessionId, sessionVersion, isFirstDevice };
-    }
-
-    // New, unknown, or previously revoked device -> MUST wait indefinitely for Owner Email ALLOW / NOT ALLOW
-    const reqId = this._randomSafeId('req_', 26);
-    const approvalToken = this._randomSafeId('tok_', 28);
-    const tokenHash = await this._sha256Bytes(approvalToken);
-    const now = Date.now();
-    const linkPath = `deviceApprovalLinks/${reqId}`;
-
-    try {
-      await setDoc(doc(db, 'deviceApprovalLinks', reqId), {
-        reqId,
-        uid,
-        deviceId: deviceMeta.deviceId,
-        deviceName: (deviceMeta.isUnknown || !deviceMeta.deviceName ? 'Unknown Device' : deviceMeta.deviceName).slice(0, 160),
-        ip: String(deviceMeta.ip || 'Unknown').slice(0, 64),
-        location: String(deviceMeta.location || 'Unknown Location').slice(0, 160),
-        browserVersion: String(deviceMeta.browserVersion || 'Digital Khata Web v1.0').slice(0, 160),
-        loginDateTime: String(deviceMeta.loginDateTime || this._formatDateTimeParts(now).fullStr).slice(0, 100),
-        decision: 'pending',
-        tokenHash,
-        approvalToken: '',
-        createdAt: now,
-        decidedAt: 0
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, linkPath);
-    }
-
-    const ownerEmail =
-      String(profileData.email || '').trim() ||
-      (auth.currentUser.email && !auth.currentUser.email.endsWith('@mobile.digitalkhata.app')
-        ? auth.currentUser.email
-        : '');
-    const ownerName = String(profileData.name || auth.currentUser.displayName || 'Workshop Owner');
-
+    // Direct multi-device login enabled: no New Device Verification gate required.
+    const existingSessionId = String(profileData.activeSessionId || '') || this._randomSafeId('sess_', 20);
+    const sessionVersion = Number(profileData.sessionVersion || 1);
     return {
-      status: 'pending_approval',
-      reqId,
-      approvalToken,
-      ownerEmail,
-      ownerName
+      status: 'approved',
+      sessionId: existingSessionId,
+      sessionVersion,
+      isFirstDevice: !hasAnyApprovedDevice && !profileHasActiveBinding
     };
   },
 
@@ -2075,29 +2282,11 @@ export const dkCloud = {
           onRevoked('blocked');
           return;
         }
+        // Multi-device cloud sync enabled: allow laptop + mobile to stay signed in simultaneously.
         const remoteVersion = Number(d.sessionVersion || 1);
-        const remoteDeviceId = String(d.activeDeviceId || '');
-        const remoteSessionId = String(d.activeSessionId || '');
-        const activeCount = Number(d.activeDeviceCount ?? 1);
-
         if (remoteVersion > Number(localSessionVersion || 1)) {
           fired = true;
           onRevoked('logout_all');
-          return;
-        }
-        if (activeCount === 0 && !remoteDeviceId && !remoteSessionId) {
-          fired = true;
-          onRevoked('logout_all');
-          return;
-        }
-        if (remoteDeviceId && remoteDeviceId !== deviceId) {
-          fired = true;
-          onRevoked('other_device');
-          return;
-        }
-        if (remoteSessionId && sessionId && remoteSessionId !== sessionId) {
-          fired = true;
-          onRevoked('other_device');
           return;
         }
         const remoteRestoreAt = Number(d.lastAdminRestoreAt || 0);
@@ -2520,6 +2709,7 @@ export const dkCloud = {
       rentPayments: normalized.rentPayments || [],
       committees: normalized.committees || [],
       archivedReports: normalized.archivedReports || [],
+      aluminumDesigns: Array.isArray(normalized.aluminumDesigns) ? normalized.aluminumDesigns : [],
       monthlyStockReport: normalized.monthlyStockReport && typeof normalized.monthlyStockReport === 'object' ? normalized.monthlyStockReport : {},
       lastActiveMonth: normalized.lastActiveMonth || ''
     };
@@ -2627,7 +2817,7 @@ export const dkCloud = {
     const shards: Array<{ id: 'core' | 'ledger' | 'operations'; payloadJson: string }> = [
       { id: 'core', payloadJson: safeStringifyBounded({ settings: emptyData.settings, customers: [], orders: [], customerPayments: [] }) },
       { id: 'ledger', payloadJson: safeStringifyBounded({ transactions: [], suppliers: [], supplierEntries: [], partyPayments: [] }) },
-      { id: 'operations', payloadJson: safeStringifyBounded({ stock: [], staff: [], staffLogs: [], salaryHistory: [], messEntries: [], rentRecords: [], rentPayments: [], committees: [], archivedReports: [], monthlyStockReport: {}, lastActiveMonth: '' }) }
+      { id: 'operations', payloadJson: safeStringifyBounded({ stock: [], staff: [], staffLogs: [], salaryHistory: [], messEntries: [], rentRecords: [], rentPayments: [], committees: [], archivedReports: [], aluminumDesigns: [], monthlyStockReport: {}, lastActiveMonth: '' }) }
     ];
     for (const shard of shards) {
       await setDoc(doc(db, 'users', uid, 'vault', shard.id), {
@@ -2768,6 +2958,7 @@ export const dkCloud = {
       rentPayments: normalized.rentPayments || [],
       committees: normalized.committees || [],
       archivedReports: normalized.archivedReports || [],
+      aluminumDesigns: Array.isArray(normalized.aluminumDesigns) ? normalized.aluminumDesigns : [],
       monthlyStockReport: normalized.monthlyStockReport && typeof normalized.monthlyStockReport === 'object' ? normalized.monthlyStockReport : {},
       lastActiveMonth: normalized.lastActiveMonth || ''
     };

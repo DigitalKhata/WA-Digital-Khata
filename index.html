@@ -1092,6 +1092,7 @@
             overlay: 45
           },
           keyboardMode: null,
+          customerAutoComplete: true,
           notifications: {
             master: true,
             sound: true,
@@ -1117,6 +1118,7 @@
         rentRecords: [],
         rentPayments: [],
         committees: [],
+        aluminumDesigns: [],
         archivedReports: [],
         monthlyStockReport: {},
         lastActiveMonth: '',
@@ -1249,6 +1251,7 @@
           },
           driveAutoBackup: rawSettings.driveAutoBackup !== undefined ? Boolean(rawSettings.driveAutoBackup) : true,
           keyboardMode: typeof rawSettings.keyboardMode === 'boolean' ? rawSettings.keyboardMode : null,
+          customerAutoComplete: rawSettings.customerAutoComplete !== undefined ? Boolean(rawSettings.customerAutoComplete) : true,
           appBackground: normalizeAppBackground(rawSettings.appBackground),
           notifications: {
             ...def.settings.notifications,
@@ -1256,6 +1259,7 @@
           }
         },
         notificationHistory: Array.isArray(parsed.notificationHistory) ? parsed.notificationHistory.slice(0, 100) : [],
+        aluminumDesigns: Array.isArray(parsed.aluminumDesigns) ? parsed.aluminumDesigns : [],
         monthlyStockReport: (parsed.monthlyStockReport && typeof parsed.monthlyStockReport === 'object') ? parsed.monthlyStockReport : {},
         rememberMe: { ...def.rememberMe, ...(parsed.rememberMe || {}) },
         kyc: { ...def.kyc, ...(parsed.kyc || {}) }
@@ -1451,7 +1455,20 @@
       lastBackgroundedAt: 0,
       navStack: [],
       _lastFocusKey: '',
-      _lastModalOpener: null
+      _lastModalOpener: null,
+      reportIncludeStock: true,
+      backupHistory: [],
+      backupHistoryLoading: false,
+      backupHistoryError: '',
+      pendingRestoreBackup: null,
+      pendingCompleteOrderId: '',
+      customerTab: 'active',
+      expenseDraftPhoto: '',
+      publicDesignView: null,
+      designerState: null,
+      designerSharedLink: '',
+      designerBusy: false,
+      designerEditId: ''
     };
 
     let cloudSyncTimer = null;
@@ -1462,7 +1479,9 @@
     let unsubDeviceApprovalWatch = null;
     let unsubActiveSessionWatch = null;
     let unsubAdminLiveWatch = null;
+    let unsubVaultLive = null;
     let midnightBackupTimer = null;
+    let lastCloseBackupAt = 0;
 
     function updateSyncStatusBadgeDom() {
       const badge = document.getElementById('sync-status-pill');
@@ -2345,6 +2364,71 @@
       return { billed, received, baqaya, extraPaid, ordersCount: custOrders.length };
     }
 
+    function isCustomerCompleted(c) {
+      return Boolean(c && c.completed);
+    }
+
+    function maybeAutoCompleteCustomer(customerId, showToast = false) {
+      const c = state.customers.find(x => x.id === customerId);
+      if (!c) return false;
+      if (state.settings?.customerAutoComplete === false) return false;
+      if (c.manualReopened) return false;
+      const st = getCustomerStats(customerId);
+      if (st.billed > 0 && st.baqaya === 0 && !c.completed) {
+        c.completed = true;
+        c.completedAt = new Date().toISOString();
+        if (showToast) {
+          toast(L(`${c.name} marked Completed ✓`, `تم اكتمال حساب ${c.name} ✓`), 'success');
+        }
+        return true;
+      }
+      return false;
+    }
+
+    function getDashboardLowStockItems() {
+      return (state.stock || []).filter(item => Number(item?.qty || 0) < 5 || isLowStock(item));
+    }
+
+    function getMonthlyStockAutoSummary(monthKey) {
+      const mk = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : currentMonthKey();
+      const rows = (state.stock || []).map(item => {
+        const hist = Array.isArray(item.history) ? item.history : [];
+        let usedInMonth = 0;
+        let purchasedInMonth = 0;
+        hist.forEach(h => {
+          const hDate = String(h?.date || '');
+          const delta = Number(h?.qtyDelta || 0);
+          if (hDate.startsWith(mk)) {
+            if (h.type === 'used' || delta < 0) usedInMonth += Math.abs(delta);
+            else if (h.type === 'purchase' || delta > 0) purchasedInMonth += Math.abs(delta);
+          }
+        });
+        const remaining = Number(item.qty || 0);
+        const usedTotal = usedInMonth > 0 ? usedInMonth : Number(item.usedQty || 0);
+        const opening = Math.max(0, remaining + usedTotal - purchasedInMonth);
+        const rate = Number(item.cost || 0);
+        const totalValue = remaining * rate;
+        return {
+          id: item.id,
+          name: item.item || 'Item',
+          category: item.category || 'Other',
+          unit: item.unit || 'Pcs',
+          opening: Number(opening.toFixed(2)),
+          used: Number(usedTotal.toFixed(2)),
+          remaining: Number(remaining.toFixed(2)),
+          rate,
+          totalValue
+        };
+      });
+      return {
+        rows,
+        totalOpening: Number(rows.reduce((s, r) => s + r.opening, 0).toFixed(2)),
+        totalUsed: Number(rows.reduce((s, r) => s + r.used, 0).toFixed(2)),
+        totalRemaining: Number(rows.reduce((s, r) => s + r.remaining, 0).toFixed(2)),
+        totalValue: rows.reduce((s, r) => s + r.totalValue, 0)
+      };
+    }
+
     function getPartyStockItems(supplier) {
       if (!supplier) return [];
       const sName = (supplier.name || '').trim().toLowerCase();
@@ -2375,15 +2459,18 @@
     function getMetrics() {
       const mKey = currentMonthKey();
       const tDay = todayISO();
-      let totalIncome = 0, totalExpense = 0, monthIncome = 0, monthExpense = 0;
+      let totalIncome = 0, totalExpense = 0, monthIncome = 0, monthExpense = 0, todayIncome = 0, todayExpense = 0;
       state.transactions.forEach(t => {
         const amt = Number(t.amount || 0);
+        const dStr = String(t.date || '');
         if (t.type === 'income') {
           totalIncome += amt;
-          if ((t.date || '').startsWith(mKey)) monthIncome += amt;
+          if (dStr.startsWith(mKey)) monthIncome += amt;
+          if (dStr === tDay) todayIncome += amt;
         } else if (t.type === 'expense') {
           totalExpense += amt;
-          if ((t.date || '').startsWith(mKey)) monthExpense += amt;
+          if (dStr.startsWith(mKey)) monthExpense += amt;
+          if (dStr === tDay) todayExpense += amt;
         }
       });
       const totalProfit = totalIncome - totalExpense;
@@ -2401,12 +2488,14 @@
       const todayWork = state.orders.filter(o => o.date === tDay).length;
       const totalPayment = custTotal;
       const pendingPayment = custBaqaya;
+      const lowStockCount = getDashboardLowStockItems().length;
 
       return {
         totalIncome, totalExpense, totalProfit,
-        monthIncome, monthExpense,
+        monthIncome, monthExpense, todayIncome, todayExpense,
         custTotal, custReceived, custBaqaya, baqayaBills,
-        totalWork, todayWork, totalPayment, pendingPayment
+        totalWork, todayWork, totalPayment, pendingPayment,
+        lowStockCount
       };
     }
 
@@ -3379,6 +3468,186 @@
       toast(L('No saved auto backup found yet.', 'لم يتم العثور على نسخة احتياطية بعد.'), 'info');
     }
 
+    function runAppCloseAutoBackup(kind = 'auto_close') {
+      const s = state.session;
+      if (!s || isAdminSession()) return;
+      const now = Date.now();
+      if (kind === 'auto_close' && now - lastCloseBackupAt < 15000) return;
+      lastCloseBackupAt = now;
+      const uidVal = s.uid || s.cloudUid || s.id || '';
+      const tDay = todayISO();
+      const payloadObj = buildBackupPayload();
+      saveLocalUnencryptedAutoBackup(uidVal, payloadObj);
+      state.cloudMeta = {
+        ...(state.cloudMeta || {}),
+        uid: uidVal,
+        lastBackupAt: now
+      };
+      try { saveUserCache(uidVal, state, false); } catch (e) {}
+      const cloud = getCloud();
+      if (cloud && s.uid && navigator.onLine && cloud.auth?.currentUser?.uid === s.uid) {
+        try {
+          cloud.saveBackupSnapshot(s.uid, kind, tDay, formatDateTime(tDay, nowTime()), payloadObj).catch(() => {});
+        } catch (e) {}
+      }
+    }
+
+    async function loadBackupHistory() {
+      const cloud = getCloud();
+      const s = state.session;
+      const uidVal = s?.uid || s?.cloudUid || s?.id || '';
+      ui.backupHistoryLoading = true;
+      ui.backupHistoryError = '';
+      render();
+      const items = [];
+      try {
+        if (cloud && s?.uid && navigator.onLine && typeof cloud.listUserBackups === 'function' && cloud.auth?.currentUser?.uid === s.uid) {
+          const remote = await cloud.listUserBackups(s.uid);
+          if (Array.isArray(remote)) {
+            remote.forEach(r => items.push({ ...r, source: 'cloud' }));
+          }
+        }
+      } catch (err) {
+        ui.backupHistoryError = err?.message || 'Could not load cloud backup history.';
+      }
+      const localAuto = loadLocalUnencryptedAutoBackup(uidVal);
+      if (localAuto) {
+        const expTs = localAuto.exportedAt ? new Date(localAuto.exportedAt).getTime() : (state.cloudMeta?.lastBackupAt || Date.now());
+        items.push({
+          id: 'local_latest',
+          kind: 'local',
+          dateKey: localAuto.exportedAt ? String(localAuto.exportedAt).slice(0, 10) : todayISO(),
+          label: L('Latest Local Device Backup', 'أحدث نسخة محلية'),
+          createdAt: isNaN(expTs) ? Date.now() : expTs,
+          sizeBytes: 0,
+          recordCount: countWorkshopRecordsLocal(localAuto.data || localAuto),
+          payloadObj: localAuto,
+          source: 'local'
+        });
+      }
+      items.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      ui.backupHistory = items;
+      ui.backupHistoryLoading = false;
+      render();
+    }
+
+    function countWorkshopRecordsLocal(d) {
+      if (!d || typeof d !== 'object') return 0;
+      const keys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns'];
+      return keys.reduce((s, k) => s + (Array.isArray(d[k]) ? d[k].length : 0), 0);
+    }
+
+    function mergeLocalAndCloudRecords(cloudData, localData) {
+      const merged = { ...(cloudData || {}) };
+      const arrKeys = ['customers', 'orders', 'customerPayments', 'transactions', 'stock', 'suppliers', 'supplierEntries', 'partyPayments', 'staff', 'staffLogs', 'salaryHistory', 'messEntries', 'rentRecords', 'rentPayments', 'committees', 'aluminumDesigns', 'archivedReports'];
+      let addedCount = 0;
+      arrKeys.forEach(k => {
+        const cArr = Array.isArray(cloudData?.[k]) ? cloudData[k] : [];
+        const lArr = Array.isArray(localData?.[k]) ? localData[k] : [];
+        if (lArr.length === 0) {
+          merged[k] = cArr;
+          return;
+        }
+        const map = new Map();
+        cArr.forEach(item => {
+          const key = item && (item.id || item.monthKey || JSON.stringify(item));
+          if (key) map.set(String(key), item);
+        });
+        lArr.forEach(item => {
+          const key = item && (item.id || item.monthKey || JSON.stringify(item));
+          if (key && !map.has(String(key))) {
+            map.set(String(key), item);
+            addedCount++;
+          }
+        });
+        merged[k] = Array.from(map.values());
+      });
+      if ((!merged.monthlyStockReport || Object.keys(merged.monthlyStockReport).length === 0) && localData?.monthlyStockReport && Object.keys(localData.monthlyStockReport).length > 0) {
+        merged.monthlyStockReport = localData.monthlyStockReport;
+        addedCount++;
+      }
+      return { merged, addedCount };
+    }
+
+    function downloadBackupSnapshotJson(snap) {
+      try {
+        const obj = snap?.payloadObj ? snap.payloadObj : (snap?.payloadJson ? JSON.parse(snap.payloadJson) : buildBackupPayload());
+        const dKey = snap?.dateKey || todayISO();
+        downloadFile(`Digital-Khata-Backup-${dKey}-${snap?.kind || 'manual'}.json`, JSON.stringify(obj, null, 2), 'application/json');
+        toast(L('Backup JSON downloaded ✓', 'تم تنزيل ملف النسخة الاحتياطية ✓'), 'success');
+      } catch (err) {
+        toast(L('Could not download backup: ', 'تعذر تنزيل النسخة: ') + (err?.message || err), 'error');
+      }
+    }
+
+    async function executeRestoreBackupEntry(snap) {
+      if (!snap) return;
+      try {
+        const obj = snap.payloadObj ? snap.payloadObj : JSON.parse(snap.payloadJson || '{}');
+        applyBackupPayload(obj, true, false);
+        await flushCloudSync();
+        closeModal();
+        toast(L('Backup restored & synced ✓', 'تمت استعادة النسخة الاحتياطية ومزامنتها ✓'), 'success');
+      } catch (err) {
+        toast(L('Restore failed: ', 'فشلت الاستعادة: ') + (err?.message || err), 'error');
+      }
+    }
+
+    async function executeDeleteAllMyData() {
+      const cloud = getCloud();
+      const s = state.session;
+      const uidVal = s?.uid || s?.cloudUid || s?.id || '';
+      if (!s || !uidVal) {
+        toast(L('Please sign in first.', 'يرجى تسجيل الدخول أولاً.'), 'error');
+        return;
+      }
+      const btn = document.getElementById('confirm-delete-all-btn');
+      if (btn) { btn.disabled = true; btn.textContent = L('Backing up & deleting...', 'جاري النسخ الاحتياطي ثم الحذف...'); }
+      try {
+        // 1) Make one last Auto Backup before deleting
+        const tDay = todayISO();
+        const backupPayload = buildBackupPayload();
+        saveLocalUnencryptedAutoBackup(uidVal, backupPayload);
+        if (cloud && s.uid && navigator.onLine && cloud.auth?.currentUser?.uid === s.uid) {
+          await cloud.saveBackupSnapshot(s.uid, 'pre_delete', tDay, 'Pre-Delete Final Backup ' + formatDateTime(tDay, nowTime()), backupPayload);
+        }
+        // 2) Clear Cloud live data shards (keeps backup snapshots safe)
+        if (cloud && s.uid && navigator.onLine && typeof cloud.deleteAllUserData === 'function' && cloud.auth?.currentUser?.uid === s.uid) {
+          await cloud.deleteAllUserData(s.uid);
+        }
+        // 3) Clear Local cache & session keys
+        stopSecurityWatchers();
+        hydrateGeneration++;
+        if (cloudSyncTimer) { clearTimeout(cloudSyncTimer); cloudSyncTimer = null; }
+        try {
+          localStorage.removeItem(USER_CACHE_PREFIX + uidVal);
+          localStorage.removeItem(PENDING_SYNC_KEY);
+          localStorage.removeItem(ACTIVE_UID_KEY);
+          localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(DK_SESSION_ID_KEY);
+          localStorage.removeItem(DK_SESSION_VERSION_KEY);
+          localStorage.setItem(EXPLICIT_SIGNOUT_KEY, '1');
+        } catch (e) {}
+        sessionStorage.removeItem(PIN_UNLOCK_SESSION_KEY);
+        if (cloud) {
+          try { await cloud.signOutUser(); } catch (e) {}
+        }
+        const remKeep = loadRememberMe();
+        state = defaultData();
+        state.rememberMe = remKeep;
+        ui.pinLocked = false;
+        ui.appLocked = false;
+        ui.view = 'login';
+        ui.authMode = 'login';
+        closeModal();
+        render();
+        toast(L('All data deleted. Final backup saved safely before delete ✓', 'تم حذف جميع البيانات وحفظ نسخة احتياطية نهائية ✓'), 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = L('DELETE ALL DATA', 'حذف جميع البيانات'); }
+        toast(L('Could not complete delete: ', 'تعذر إتمام الحذف: ') + (err?.message || err), 'error');
+      }
+    }
+
     function getDrive() {
       return window.__DK_DRIVE__ || null;
     }
@@ -4087,6 +4356,40 @@ ${oTag}/html>`;
         try { unsubAdminLiveWatch(); } catch (e) {}
         unsubAdminLiveWatch = null;
       }
+      if (typeof unsubVaultLive === 'function') {
+        try { unsubVaultLive(); } catch (e) {}
+        unsubVaultLive = null;
+      }
+    }
+
+    function attachLiveVaultWatcher(uid) {
+      if (typeof unsubVaultLive === 'function') {
+        try { unsubVaultLive(); } catch (e) {}
+        unsubVaultLive = null;
+      }
+      const cloud = getCloud();
+      if (!cloud || !uid || isAdminSession() || typeof cloud.watchUserVaultLive !== 'function') return;
+      unsubVaultLive = cloud.watchUserVaultLive(uid, (remoteData, remoteUpdatedAt) => {
+        if (!state.session || state.session.uid !== uid) return;
+        if (isSyncInFlight) return;
+        const localSyncAt = Number(state.cloudMeta?.lastSyncAt || 0);
+        const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === uid;
+        if (hasPending) return;
+        if (remoteUpdatedAt && localSyncAt && remoteUpdatedAt <= localSyncAt) return;
+        if (remoteData && typeof remoteData === 'object') {
+          const ae = document.activeElement;
+          const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+          if (typing) return;
+          applyBackupPayload({ data: remoteData }, true, true);
+          state.cloudMeta = {
+            ...(state.cloudMeta || {}),
+            uid,
+            lastSyncAt: remoteUpdatedAt || Date.now()
+          };
+          saveState(true);
+          render();
+        }
+      });
     }
 
     function attachActiveSessionWatcher(uid, sessionId, localSessionVersion, knownAdminRestoreAt = 0) {
@@ -4440,32 +4743,17 @@ ${oTag}/html>`;
           return { ok: true };
         }
 
-        // DEVICE BINDING + INDEFINITE NEW DEVICE APPROVAL GATE
-        if (!isNewSignup && !opts.skipDeviceGate && navigator.onLine) {
-          const devMeta = await buildFullDeviceMeta({ recordHistory: !isBg && Boolean(opts.recordLoginHistory) });
-          if (myGen !== hydrateGeneration || !cloud.auth?.currentUser || cloud.auth.currentUser.uid !== fbUser.uid) {
-            return { ok: false, reason: 'SUPERSEDED' };
-          }
-          const devRes = await cloud.registerOrCheckDeviceLogin(fbUser.uid, devMeta);
-          if (devRes.status === 'pending_approval') {
-            startDeviceApprovalFlow(fbUser.uid, devRes, devMeta, overrideInfo, fbUser);
-            return { ok: false, reason: 'PENDING_APPROVAL' };
-          }
-          if (devRes.status === 'approved') {
-            try {
+        // Direct login on any device (New Device Verification removed per user request)
+        if (!isNewSignup && navigator.onLine) {
+          try {
+            const devMeta = await buildFullDeviceMeta({ recordHistory: !isBg && Boolean(opts.recordLoginHistory) });
+            const devRes = await cloud.registerOrCheckDeviceLogin(fbUser.uid, devMeta);
+            if (devRes && devRes.sessionId) {
               localStorage.setItem(DK_SESSION_ID_KEY, devRes.sessionId);
               localStorage.setItem(DK_SESSION_VERSION_KEY, String(devRes.sessionVersion || 1));
-            } catch (e) {}
-            attachActiveSessionWatcher(fbUser.uid, devRes.sessionId, devRes.sessionVersion);
-          }
-        } else if (!isNewSignup && navigator.onLine) {
-          let sid = '';
-          let sver = 1;
-          try {
-            sid = String(localStorage.getItem(DK_SESSION_ID_KEY) || '');
-            sver = Number(localStorage.getItem(DK_SESSION_VERSION_KEY) || 1);
+              attachActiveSessionWatcher(fbUser.uid, devRes.sessionId, devRes.sessionVersion);
+            }
           } catch (e) {}
-          if (sid) attachActiveSessionWatcher(fbUser.uid, sid, sver);
         }
 
         // STRICT PER-ACCOUNT ISOLATION:
@@ -4516,15 +4804,36 @@ ${oTag}/html>`;
         const prof = bundle.profile || {};
         const uidCache = loadUserCache(fbUser.uid);
 
+        let migratedLocalToCloud = false;
         if (bundle.hasCloudData) {
           const hasPending = localStorage.getItem(PENDING_SYNC_KEY) === fbUser.uid;
           if (hasPending && uidCache && hasWorkshopRecords(uidCache)) {
-            applyBackupPayload({ data: uidCache }, true, true);
+            const mRes = mergeLocalAndCloudRecords(bundle.vaultData, uidCache);
+            applyBackupPayload({ data: { ...uidCache, ...mRes.merged } }, true, true);
+            migratedLocalToCloud = true;
+          } else if (uidCache && hasWorkshopRecords(uidCache)) {
+            // Safe non-destructive auto-migration: union-merge any local-only records into cloud without deleting local cache
+            const mRes = mergeLocalAndCloudRecords(bundle.vaultData, uidCache);
+            if (mRes.addedCount > 0) {
+              applyBackupPayload({ data: { ...bundle.vaultData, ...mRes.merged } }, true, true);
+              migratedLocalToCloud = true;
+            } else {
+              applyBackupPayload({ data: bundle.vaultData }, true, true);
+            }
           } else {
             applyBackupPayload({ data: bundle.vaultData }, true, true);
           }
-        } else if (uidCache) {
+        } else if (uidCache && hasWorkshopRecords(uidCache)) {
+          // First login after update: migrate localStorage data to Cloud without deleting local data
           applyBackupPayload({ data: uidCache }, true, true);
+          migratedLocalToCloud = true;
+        } else {
+          // Fallback: check local unencrypted backup if cloud & uidCache are both empty
+          const localAuto = loadLocalUnencryptedAutoBackup(fbUser.uid);
+          if (localAuto && hasWorkshopRecords(localAuto.data || localAuto)) {
+            applyBackupPayload(localAuto, true, true);
+            migratedLocalToCloud = true;
+          }
         }
 
         // Preserve local theme preference if user explicitly toggled it locally before cloud caught up
@@ -4606,8 +4915,12 @@ ${oTag}/html>`;
         }
         checkAutoArchive();
         saveState(true);
+        attachLiveVaultWatcher(fbUser.uid);
         flushCloudSync().then(() => {
           if (myGen === hydrateGeneration) {
+            if (migratedLocalToCloud) {
+              toast(L('Local data synced to Cloud safely ✓', 'تمت مزامنة البيانات المحلية إلى السحابة بأمان ✓'), 'success');
+            }
             maybeRunAutoDailyBackup();
             maybeRunDriveAutoBackup();
           }
@@ -4667,6 +4980,7 @@ ${oTag}/html>`;
           rentRecords: state.rentRecords,
           rentPayments: state.rentPayments,
           committees: state.committees,
+          aluminumDesigns: state.aluminumDesigns || [],
           archivedReports: state.archivedReports,
           monthlyStockReport: state.monthlyStockReport || {},
           lastActiveMonth: state.lastActiveMonth,
@@ -4715,6 +5029,7 @@ ${oTag}/html>`;
             owner1Number: migQr
           },
           driveAutoBackup: d.settings.driveAutoBackup !== undefined ? Boolean(d.settings.driveAutoBackup) : true,
+          customerAutoComplete: d.settings.customerAutoComplete !== undefined ? Boolean(d.settings.customerAutoComplete) : true,
           appBackground: normalizeAppBackground(d.settings.appBackground),
           notifications: {
             ...def.settings.notifications,
@@ -4738,6 +5053,7 @@ ${oTag}/html>`;
       if (Array.isArray(d.rentRecords)) state.rentRecords = d.rentRecords;
       if (Array.isArray(d.rentPayments)) state.rentPayments = d.rentPayments;
       if (Array.isArray(d.committees)) state.committees = d.committees;
+      if (Array.isArray(d.aluminumDesigns)) state.aluminumDesigns = d.aluminumDesigns;
       if (Array.isArray(d.archivedReports)) state.archivedReports = d.archivedReports;
       if (d.monthlyStockReport && typeof d.monthlyStockReport === 'object') state.monthlyStockReport = d.monthlyStockReport;
       if (d.lastActiveMonth) state.lastActiveMonth = d.lastActiveMonth;
@@ -7540,6 +7856,7 @@ ${oTag}/html>`;
         { id: 'report', label: L('Reports', 'التقارير'), emoji: '📊' },
         { id: 'payments', label: L('Payments', 'المدفوعات'), emoji: '💳' },
         { id: 'records', label: L('Records', 'السجلات'), emoji: '🗄️' },
+        { id: 'designer', label: L('AI Aluminium Designer', 'مصمم الألمنيوم'), emoji: '📐' },
         { id: 'settings', label: L('Settings', 'الإعدادات'), emoji: '⚙️' }
       ];
 
@@ -7551,7 +7868,7 @@ ${oTag}/html>`;
         return { ...c, lastDate, baqaya: st.baqaya, extraPaid: st.extraPaid };
       }).reverse().slice(0, 5);
 
-      const lowItems = getLowStockItems();
+      const lowItems = getDashboardLowStockItems();
       const prefs = state.settings?.notifications || {};
       const unreadNotifs = prefs.master === false ? 0 : getUnreadNotificationCount();
       const badgeTotal = unreadNotifs;
@@ -7705,6 +8022,30 @@ ${oTag}/html>`;
                 ${esc(L(`${state.customers.length} customers • ${m.baqayaBills} pending bills • Tap View All`, `${state.customers.length} عملاء • ${m.baqayaBills} فواتير متبقية • اضغط لعرض الكل`))}
               </button>
             </div>
+          </section>
+
+          <!-- TOP 4 UPGRADE CARDS (Today Earning, Today Expense, Total Udhaar, Low Stock Items) -->
+          <section class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+            <button type="button" data-nav="payments" class="glass-card rounded-2xl p-4 text-start hover:border-emerald-400/40 transition-colors cursor-pointer">
+              <div class="text-xs text-sec">${esc(L('Today Earning', 'دخل اليوم'))}</div>
+              <div class="text-xl font-extrabold text-emerald-400 tabular-nums mt-1">${esc(fmtRs(m.todayIncome || 0, true))}</div>
+              <div class="text-[11px] text-mut mt-0.5">${esc(L('Income today', 'المستلم اليوم'))}</div>
+            </button>
+            <button type="button" data-nav="expenses" class="glass-card rounded-2xl p-4 text-start hover:border-orange-400/40 transition-colors cursor-pointer">
+              <div class="text-xs text-sec">${esc(L('Today Expense', 'مصاريف اليوم'))}</div>
+              <div class="text-xl font-extrabold text-orange-400 tabular-nums mt-1">${esc(fmtRs(m.todayExpense || 0, true))}</div>
+              <div class="text-[11px] text-mut mt-0.5">${esc(L('Spent today', 'المصروف اليوم'))}</div>
+            </button>
+            <button type="button" data-nav="customers" class="glass-card rounded-2xl p-4 text-start hover:border-amber-400/40 transition-colors cursor-pointer">
+              <div class="text-xs text-sec">${esc(L('Total Udhaar', 'إجمالي الدين'))}</div>
+              <div class="text-xl font-extrabold text-amber-400 tabular-nums mt-1">${esc(fmtRs(m.custBaqaya, true))}</div>
+              <div class="text-[11px] text-mut mt-0.5">${esc(L(`${m.baqayaBills} pending bills`, `${m.baqayaBills} فواتير متبقية`))}</div>
+            </button>
+            <button type="button" data-nav="stock" class="glass-card rounded-2xl p-4 text-start transition-colors cursor-pointer ${m.lowStockCount > 0 ? 'border-rose-500/60 bg-rose-500/10' : 'hover:border-cyan-400/40'}">
+              <div class="text-xs ${m.lowStockCount > 0 ? 'text-rose-300 font-bold' : 'text-sec'}">${esc(L('Low Stock Items', 'أصناف منخفضة'))}</div>
+              <div class="text-xl font-extrabold tabular-nums mt-1 ${m.lowStockCount > 0 ? 'text-rose-400' : 'text-emerald-400'}">${m.lowStockCount || 0}</div>
+              <div class="text-[11px] ${m.lowStockCount > 0 ? 'text-rose-300 font-semibold' : 'text-mut'} mt-0.5">${esc(m.lowStockCount > 0 ? L('Below 5 — Stock Low!', 'أقل من 5 — تحذير!') : L('All stock healthy ✓', 'المخزون جيد ✓'))}</div>
+            </button>
           </section>
 
           <!-- 5) DASHBOARD - 8 SMALL CARDS (2 cols mobile, 4 cols desktop) -->
@@ -7872,12 +8213,77 @@ ${oTag}/html>`;
     function renderCustomers() {
       const m = getMetrics();
       const q = (ui.searchQuery || '').toLowerCase();
-      const list = state.customers.filter(c => {
+      const autoOn = state.settings?.customerAutoComplete !== false;
+      const activeList = [];
+      const completedList = [];
+      state.customers.forEach(c => {
         const st = getCustomerStats(c.id);
         const matchQ = !q || c.name.toLowerCase().includes(q) || (c.mobile || '').includes(q);
         const matchF = ui.customerFilter === 'all' || (ui.customerFilter === 'baqaya' ? st.baqaya > 0 : st.baqaya === 0);
-        return matchQ && matchF;
+        if (!matchQ || !matchF) return;
+        if (isCustomerCompleted(c)) completedList.push(c);
+        else activeList.push(c);
       });
+
+      const renderCustCard = (c, isDone) => {
+        const st = getCustomerStats(c.id);
+        const custOrders = state.orders.filter(o => o.customerId === c.id);
+        const latestOrd = custOrders.length ? custOrders[custOrders.length - 1] : null;
+        const workItems = getCustomerWorkItems(c).map(trWork);
+        return `
+          <div data-open-customer="${esc(c.id)}" tabindex="0" role="button" class="w-full glass-card rounded-2xl p-4 text-start hover:border-cyan-400/50 transition-colors cursor-pointer space-y-2.5 ${isDone ? 'border-emerald-500/35 bg-emerald-500/5' : ''}">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-base font-bold truncate">${esc(c.name)}</span>
+                  ${isDone ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-extrabold">${esc(L('Completed', 'مكتمل'))}</span>` : ''}
+                  ${latestOrd ? renderOrderStatusBadge(latestOrd.status || 'Pending') : ''}
+                </div>
+                <div class="text-xs text-sec mt-0.5">📞 ${esc(c.mobile || L('No phone', 'لا يوجد هاتف'))}${c.address ? ' · ' + esc(c.address) : ''}</div>
+                ${workItems.length ? `
+                  <div class="flex flex-wrap gap-1 mt-1.5">
+                    ${workItems.map(w => `<span class="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[10px] font-bold">${esc(w)}</span>`).join('')}
+                  </div>
+                ` : (latestOrd ? `
+                  <div class="text-xs font-semibold text-cyan-300 mt-1 truncate">
+                    🛠️ ${esc(latestOrd.itemName)}${latestOrd.description ? ' — ' + esc(latestOrd.description) : ''}
+                  </div>
+                ` : '')}
+                ${latestOrd && latestOrd.description ? `<div class="text-[11px] text-sec mt-1 truncate">${esc(latestOrd.description)}</div>` : ''}
+              </div>
+              <div class="flex flex-col items-end gap-1.5 shrink-0">
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-stop-prop data-edit-customer="${esc(c.id)}" class="h-8 px-2.5 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer">${esc(L('Edit', 'تعديل'))}</button>
+                  <button type="button" data-stop-prop data-print-cust="${esc(c.id)}" class="h-8 px-2.5 rounded-lg glass-card text-[11px] font-bold text-amber-300 hover:bg-white/10 cursor-pointer">${esc(L('Invoice', 'فاتورة'))}</button>
+                </div>
+                ${isDone ? `
+                  <button type="button" data-stop-prop data-reopen-customer="${esc(c.id)}" class="h-7 px-2.5 rounded-lg bg-amber-500/20 border border-amber-400/45 text-amber-300 text-[10px] font-extrabold cursor-pointer">${esc(L('Re-Open', 'إعادة فتح'))}</button>
+                ` : (!autoOn || st.baqaya === 0 ? `
+                  <button type="button" data-stop-prop data-mark-customer-complete="${esc(c.id)}" class="h-7 px-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-[10px] font-extrabold cursor-pointer">${esc(L('Mark as Complete', 'تعيين كمكتمل'))}</button>
+                ` : '')}
+                ${latestOrd ? `
+                  <select data-order-status="${esc(latestOrd.id)}" data-stop-prop aria-label="${esc(L('Order Status', 'حالة الطلب'))}" class="h-7 px-2 rounded-lg glass-input text-[10px] font-bold cursor-pointer">
+                    <option value="Pending" ${(latestOrd.status || 'Pending') === 'Pending' ? 'selected' : ''}>${esc(trStatus('Pending'))}</option>
+                    <option value="In Progress" ${latestOrd.status === 'In Progress' ? 'selected' : ''}>${esc(trStatus('In Progress'))}</option>
+                    <option value="Completed" ${latestOrd.status === 'Completed' ? 'selected' : ''}>${esc(trStatus('Completed'))}</option>
+                    <option value="Delivered" ${latestOrd.status === 'Delivered' ? 'selected' : ''}>${esc(trStatus('Delivered'))}</option>
+                  </select>
+                ` : ''}
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-xs">
+              <div><div class="text-mut">${esc(L('Total Bill', 'إجمالي الفاتورة'))}</div><div class="font-bold tabular-nums">${esc(fmtRs(st.billed))}</div></div>
+              <div><div class="text-mut">${esc(L('Total Jama', 'المدفوع'))}</div><div class="font-bold text-emerald-400 tabular-nums">${esc(fmtRs(st.received))}</div></div>
+              <div class="text-end">
+                <div class="text-mut">${esc(L('Udhaar', 'المتبقي'))}</div>
+                <div class="font-extrabold tabular-nums ${st.baqaya > 0 ? 'text-amber-400' : 'text-emerald-400'}">${esc(fmtRs(st.baqaya))}</div>
+                ${st.extraPaid > 0 ? `<div class="text-[11px] font-bold text-rose-400 tabular-nums">${esc(L('Extra Paid:', 'دفعة زائدة:'))} ${esc(fmtRs(st.extraPaid))}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
       return `
         <div class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2.5">
@@ -7889,6 +8295,17 @@ ${oTag}/html>`;
             <div><div class="text-xs text-sec">${esc(L('Total Jama', 'إجمالي المدفوع'))}</div><div class="text-base font-bold text-emerald-400 tabular-nums">${esc(fmtRs(m.custReceived))}</div></div>
             <div><div class="text-xs text-sec">${esc(L('Total Udhaar', 'إجمالي الدين'))}</div><div class="text-base font-bold text-amber-400 tabular-nums">${esc(fmtRs(m.custBaqaya))}</div></div>
           </div>
+          <!-- Auto Complete / Manual Switch -->
+          <div class="glass-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="font-bold">${esc(L('Completion Mode:', 'وضع الاكتمال:'))}</span>
+              <span class="text-[11px] text-sec">${esc(autoOn ? L('Auto Complete when Udhaar = 0', 'إكمال تلقائي عند تصفية الدين') : L('Manual — tap Mark as Complete', 'يدوي — اضغط تعيين كمكتمل'))}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-action="set-cust-auto-complete-on" class="h-8 px-3 rounded-lg border text-[11px] font-extrabold cursor-pointer ${autoOn ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300' : 'glass-card border-white/15 text-sec'}">${esc(L('Auto Complete: ON', 'تلقائي: مفعل'))}</button>
+              <button type="button" data-action="set-cust-auto-complete-off" class="h-8 px-3 rounded-lg border text-[11px] font-extrabold cursor-pointer ${!autoOn ? 'bg-amber-500/20 border-amber-400/50 text-amber-300' : 'glass-card border-white/15 text-sec'}">${esc(L('Manual', 'يدوي'))}</button>
+            </div>
+          </div>
           <div class="flex flex-col sm:flex-row gap-2.5">
             <input id="global-search" type="search" value="${esc(ui.searchQuery)}" placeholder="${esc(L('Search customer name or phone...', 'ابحث باسم العميل أو رقم الهاتف...'))}" class="flex-1 h-11 px-4 rounded-xl glass-input text-sm" />
             <div class="flex gap-1.5 glass-card p-1 rounded-xl">
@@ -7897,7 +8314,7 @@ ${oTag}/html>`;
               <button type="button" data-cust-filter="clear" class="px-3 h-9 rounded-lg text-xs font-semibold cursor-pointer ${ui.customerFilter === 'clear' ? 'bg-emerald-600 text-white' : 'text-sec'}">${esc(L('Clear', 'خالص'))}</button>
             </div>
           </div>
-          ${list.length === 0 ? `
+          ${activeList.length === 0 && completedList.length === 0 ? `
             <div class="glass-card rounded-3xl p-8 text-center">
               <p class="text-sm text-sec">${esc(L('No customers yet. Add your first customer & work order.', 'لا يوجد عملاء بعد. أضف أول عميل وطلب عمل.'))}</p>
               <div class="flex justify-center mt-4">
@@ -7905,60 +8322,18 @@ ${oTag}/html>`;
               </div>
             </div>
           ` : `
-            <div class="space-y-2.5">
-              ${list.map(c => {
-                const st = getCustomerStats(c.id);
-                const custOrders = state.orders.filter(o => o.customerId === c.id);
-                const latestOrd = custOrders.length ? custOrders[custOrders.length - 1] : null;
-                const workItems = getCustomerWorkItems(c).map(trWork);
-                return `
-                  <div data-open-customer="${esc(c.id)}" tabindex="0" role="button" class="w-full glass-card rounded-2xl p-4 text-start hover:border-cyan-400/50 transition-colors cursor-pointer space-y-2.5">
-                    <div class="flex items-start justify-between gap-3">
-                      <div class="min-w-0">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                          <span class="text-base font-bold truncate">${esc(c.name)}</span>
-                          ${latestOrd ? renderOrderStatusBadge(latestOrd.status || 'Pending') : ''}
-                        </div>
-                        <div class="text-xs text-sec mt-0.5">📞 ${esc(c.mobile || L('No phone', 'لا يوجد هاتف'))}${c.address ? ' · ' + esc(c.address) : ''}</div>
-                        ${workItems.length ? `
-                          <div class="flex flex-wrap gap-1 mt-1.5">
-                            ${workItems.map(w => `<span class="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[10px] font-bold">${esc(w)}</span>`).join('')}
-                          </div>
-                        ` : (latestOrd ? `
-                          <div class="text-xs font-semibold text-cyan-300 mt-1 truncate">
-                            🛠️ ${esc(latestOrd.itemName)}${latestOrd.description ? ' — ' + esc(latestOrd.description) : ''}
-                          </div>
-                        ` : '')}
-                        ${latestOrd && latestOrd.description ? `<div class="text-[11px] text-sec mt-1 truncate">${esc(latestOrd.description)}</div>` : ''}
-                      </div>
-                      <div class="flex flex-col items-end gap-1.5 shrink-0">
-                        <div class="flex items-center gap-1.5">
-                          <button type="button" data-stop-prop data-edit-customer="${esc(c.id)}" class="h-8 px-2.5 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer">${esc(L('Edit', 'تعديل'))}</button>
-                          <button type="button" data-stop-prop data-print-cust="${esc(c.id)}" class="h-8 px-2.5 rounded-lg glass-card text-[11px] font-bold text-amber-300 hover:bg-white/10 cursor-pointer">${esc(L('Invoice', 'فاتورة'))}</button>
-                        </div>
-                        ${latestOrd ? `
-                          <select data-order-status="${esc(latestOrd.id)}" data-stop-prop aria-label="${esc(L('Order Status', 'حالة الطلب'))}" class="h-7 px-2 rounded-lg glass-input text-[10px] font-bold cursor-pointer">
-                            <option value="Pending" ${(latestOrd.status || 'Pending') === 'Pending' ? 'selected' : ''}>${esc(trStatus('Pending'))}</option>
-                            <option value="In Progress" ${latestOrd.status === 'In Progress' ? 'selected' : ''}>${esc(trStatus('In Progress'))}</option>
-                            <option value="Completed" ${latestOrd.status === 'Completed' ? 'selected' : ''}>${esc(trStatus('Completed'))}</option>
-                            <option value="Delivered" ${latestOrd.status === 'Delivered' ? 'selected' : ''}>${esc(trStatus('Delivered'))}</option>
-                          </select>
-                        ` : ''}
-                      </div>
-                    </div>
-                    <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-xs">
-                      <div><div class="text-mut">${esc(L('Total Bill', 'إجمالي الفاتورة'))}</div><div class="font-bold tabular-nums">${esc(fmtRs(st.billed))}</div></div>
-                      <div><div class="text-mut">${esc(L('Total Jama', 'المدفوع'))}</div><div class="font-bold text-emerald-400 tabular-nums">${esc(fmtRs(st.received))}</div></div>
-                      <div class="text-end">
-                        <div class="text-mut">${esc(L('Udhaar', 'المتبقي'))}</div>
-                        <div class="font-extrabold tabular-nums ${st.baqaya > 0 ? 'text-amber-400' : 'text-emerald-400'}">${esc(fmtRs(st.baqaya))}</div>
-                        ${st.extraPaid > 0 ? `<div class="text-[11px] font-bold text-rose-400 tabular-nums">${esc(L('Extra Paid:', 'دفعة زائدة:'))} ${esc(fmtRs(st.extraPaid))}</div>` : ''}
-                      </div>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
+            ${activeList.length > 0 ? `
+              <div class="space-y-2.5">
+                <h2 class="text-xs font-extrabold text-sec uppercase tracking-wider px-1">${esc(L(`Active Customers (${activeList.length})`, `العملاء النشطون (${activeList.length})`))}</h2>
+                ${activeList.map(c => renderCustCard(c, false)).join('')}
+              </div>
+            ` : ''}
+            ${completedList.length > 0 ? `
+              <div class="space-y-2.5 pt-2 border-t border-white/10">
+                <h2 class="text-xs font-extrabold text-emerald-300 uppercase tracking-wider px-1">✓ ${esc(L(`Completed Customers (${completedList.length})`, `العملاء المكتملون (${completedList.length})`))}</h2>
+                ${completedList.map(c => renderCustCard(c, true)).join('')}
+              </div>
+            ` : ''}
           `}
         </div>
       `;
@@ -7984,7 +8359,10 @@ ${oTag}/html>`;
           </div>
 
           <div class="blue-hero-card rounded-3xl p-5 text-white">
-            <div class="text-lg font-extrabold">${esc(c.name)}</div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="text-lg font-extrabold">${esc(c.name)}</div>
+              ${isCustomerCompleted(c) ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/60 text-emerald-200 text-[11px] font-extrabold">${esc(L('Completed ✓', 'مكتمل ✓'))}</span>` : ''}
+            </div>
             <div class="text-xs text-blue-100/85 mt-0.5">${esc(c.mobile || L('No phone', 'لا يوجد هاتف'))} ${c.address ? '· ' + esc(c.address) : ''}</div>
             ${custWorks.length ? `
               <div class="flex flex-wrap gap-1.5 mt-2.5">
@@ -8003,6 +8381,13 @@ ${oTag}/html>`;
             <div class="grid grid-cols-2 gap-3 mt-4">
               <button type="button" data-add-work-for="${esc(c.id)}" class="h-11 rounded-xl bg-white/15 hover:bg-white/25 font-semibold text-xs cursor-pointer">+ ${esc(L('Add Work Order', 'إضافة طلب عمل'))}</button>
               <button type="button" data-receive-payment="${esc(c.id)}" class="h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer">+ ${esc(L('Receive Payment', 'استلام دفعة'))}</button>
+            </div>
+            <div class="mt-2.5">
+              ${isCustomerCompleted(c) ? `
+                <button type="button" data-reopen-customer="${esc(c.id)}" class="w-full h-9 rounded-xl bg-amber-500/25 border border-amber-400/50 text-amber-200 text-xs font-bold cursor-pointer">${esc(L('Re-Open Customer', 'إعادة فتح العميل'))}</button>
+              ` : `
+                <button type="button" data-mark-customer-complete="${esc(c.id)}" class="w-full h-9 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold cursor-pointer">✓ ${esc(L('Mark as Complete', 'تعيين كمكتمل'))}</button>
+              `}
             </div>
           </div>
 
@@ -8055,9 +8440,12 @@ ${oTag}/html>`;
                       ${ost.extraPaid > 0 ? `<div class="text-[11px] font-bold text-rose-400">${esc(L('Extra Paid:', 'دفعة زائدة:'))} ${esc(fmtRs(ost.extraPaid))}</div>` : ''}
                     </div>
                   </div>
-                  <div class="flex items-center justify-between pt-2 border-t border-white/10 text-xs">
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
                     <span class="text-cyan-400 font-semibold">${esc(L('Payment History & Details →', 'سجل الدفعات والتفاصيل ←'))}</span>
-                    <button type="button" data-add-order-payment="${esc(o.id)}" data-stop-prop class="px-3 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold cursor-pointer">+ ${esc(L('Add Payment', 'إضافة دفعة'))}</button>
+                    <div class="flex items-center gap-1.5">
+                      ${o.status !== 'Completed' ? `<button type="button" data-complete-work="${esc(o.id)}" data-stop-prop class="px-3 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold cursor-pointer">✓ ${esc(L('Complete Work', 'إكمال العمل'))}</button>` : ''}
+                      <button type="button" data-add-order-payment="${esc(o.id)}" data-stop-prop class="px-3 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold cursor-pointer">+ ${esc(L('Add Payment', 'إضافة دفعة'))}</button>
+                    </div>
                   </div>
                 </div>
               `;
@@ -8139,7 +8527,10 @@ ${oTag}/html>`;
               </div>
             </div>
 
-            <button type="button" data-add-order-payment="${esc(o.id)}" class="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer">+ ${esc(L('Add Payment', 'إضافة دفعة'))}</button>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button type="button" data-complete-work="${esc(o.id)}" class="w-full h-11 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-300/40 text-white font-bold text-xs cursor-pointer">✓ ${esc(L('Complete Work', 'إكمال العمل'))}</button>
+              <button type="button" data-add-order-payment="${esc(o.id)}" class="w-full h-11 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer">+ ${esc(L('Add Payment', 'إضافة دفعة'))}</button>
+            </div>
           </div>
 
           <div class="glass-card rounded-3xl p-5 space-y-3">
@@ -8934,14 +9325,26 @@ ${oTag}/html>`;
           ` : `
             <div class="glass-card rounded-3xl divide-y divide-white/10 px-4">
               ${list.map(t => `
-                <div class="py-3 flex items-center justify-between gap-3 text-xs">
-                  <div class="min-w-0">
-                    <div class="text-sm font-semibold truncate">${esc(t.title)}</div>
-                    <div class="text-sec">${esc(trCat(t.category))} · ${esc(formatShortDate(t.date))}</div>
+                <div class="py-3 flex items-start justify-between gap-3 text-xs">
+                  <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                    ${t.billPhoto ? `
+                      <button type="button" data-view-bill-photo="${esc(t.id)}" class="w-12 h-12 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer bg-white/5" title="${esc(L('View Bill Photo', 'عرض صورة الفاتورة'))}">
+                        <img src="${esc(t.billPhoto)}" alt="Bill" class="w-full h-full object-cover" />
+                      </button>
+                    ` : ''}
+                    <div class="min-w-0 flex-1">
+                      <div class="text-sm font-semibold truncate">${esc(t.title)}</div>
+                      <div class="text-sec">${esc(trCat(t.category))} · ${esc(formatShortDate(t.date))}</div>
+                      ${(t.shopName || t.billNumber) ? `<div class="text-[11px] text-cyan-300 font-semibold mt-0.5 truncate">${t.shopName ? esc('🏪 ' + t.shopName) : ''}${t.shopName && t.billNumber ? ' · ' : ''}${t.billNumber ? esc(L('Bill #', 'فاتورة #') + t.billNumber) : ''}</div>` : ''}
+                      ${t.note ? `<div class="text-[11px] text-mut mt-0.5 truncate">${esc(t.note)}</div>` : ''}
+                    </div>
                   </div>
-                  <div class="flex items-center gap-3 shrink-0">
+                  <div class="flex flex-col items-end gap-1.5 shrink-0">
                     <span class="text-sm font-bold text-orange-400 tabular-nums">${esc(fmtRs(t.amount))}</span>
-                    <button type="button" data-delete-tx="${esc(t.id)}" class="text-rose-400 hover:text-rose-300 cursor-pointer">✕</button>
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" data-edit-expense="${esc(t.id)}" class="px-2 h-7 rounded-lg glass-card text-[11px] font-bold text-cyan-300 hover:bg-white/10 cursor-pointer" title="${esc(L('Edit', 'تعديل'))}">✏️ ${esc(L('Edit', 'تعديل'))}</button>
+                      <button type="button" data-delete-tx="${esc(t.id)}" class="px-2 h-7 rounded-lg bg-rose-500/15 text-rose-400 hover:text-rose-300 cursor-pointer" title="${esc(L('Delete', 'حذف'))}">✕</button>
+                    </div>
                   </div>
                 </div>
               `).join('')}
@@ -9159,13 +9562,14 @@ ${oTag}/html>`;
       }, 320);
     }
 
-    function buildMonthlyFinancialReportPrintHtml(monthKey) {
+    function buildMonthlyFinancialReportPrintHtml(monthKey, includeStock = ui.reportIncludeStock !== false) {
       const rep = getMonthlyFinancialReportData(monthKey);
       const tot = getMonthlyStockTotals(rep.monthKey);
+      const autoStk = getMonthlyStockAutoSummary(rep.monthKey);
       return `
         <div style="font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;padding:18px 20px;max-width:780px;margin:0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
           <div style="padding-bottom:10px;border-bottom:1px solid #e2e8f0;">
-            <h1 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">Monthly Financial Report</h1>
+            <h1 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">Monthly Financial Report${includeStock ? ' + Stock Report' : ''}</h1>
           </div>
           <div style="text-align:center;margin:14px 0 16px;">
             <div style="font-size:17px;font-weight:700;color:#1e293b;">${esc(rep.monthYearLabel)}</div>
@@ -9202,45 +9606,81 @@ ${oTag}/html>`;
             </div>
           </div>
 
-          <div style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:14px;padding:14px;">
-            <h2 style="margin:0 0 10px;font-size:13px;font-weight:800;color:#0f172a;">Monthly Stock - Aluminium Workshop</h2>
-            <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-              <table style="width:100%;border-collapse:collapse;font-size:11px;">
-                <thead>
-                  <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#475569;">
-                    <th style="text-align:left;padding:7px 10px;font-weight:700;">Saman</th>
-                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">IN</th>
-                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">OUT</th>
-                    <th style="text-align:right;padding:7px 10px;font-weight:700;width:105px;">Paise (Rs.)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${MONTHLY_STOCK_CATALOG.map(cat => `
-                    <tr style="background:#f1f5f9;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;">
-                      <td colspan="4" style="padding:5px 10px;font-size:10px;font-weight:800;color:#334155;letter-spacing:0.03em;">${esc(cat.title)}</td>
+          ${includeStock ? `
+            <div class="print-avoid-break" style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-bottom:16px;">
+              <h2 style="margin:0 0 10px;font-size:13px;font-weight:800;color:#0f172a;">Stock Report Summary (Opening / Used / Remaining / Value)</h2>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;">
+                <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;"><div style="font-size:9px;color:#64748b;font-weight:700;">OPENING STOCK</div><div style="font-size:14px;font-weight:800;color:#0f172a;">${autoStk.totalOpening}</div></div>
+                <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;"><div style="font-size:9px;color:#64748b;font-weight:700;">USED STOCK</div><div style="font-size:14px;font-weight:800;color:#dc2626;">${autoStk.totalUsed}</div></div>
+                <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;"><div style="font-size:9px;color:#64748b;font-weight:700;">REMAINING STOCK</div><div style="font-size:14px;font-weight:800;color:#15803d;">${autoStk.totalRemaining}</div></div>
+                <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px;"><div style="font-size:9px;color:#64748b;font-weight:700;">TOTAL STOCK VALUE</div><div style="font-size:14px;font-weight:800;color:#1e3a8a;">${esc(fmtReportRs(autoStk.totalValue))}</div></div>
+              </div>
+              ${autoStk.rows.length > 0 ? `
+                <table style="width:100%;border-collapse:collapse;font-size:11px;background:#fff;border:1px solid #e2e8f0;">
+                  <thead>
+                    <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+                      <th style="text-align:left;padding:6px 8px;">Item</th>
+                      <th style="text-align:right;padding:6px 8px;">Opening</th>
+                      <th style="text-align:right;padding:6px 8px;">Used</th>
+                      <th style="text-align:right;padding:6px 8px;">Remaining</th>
+                      <th style="text-align:right;padding:6px 8px;">Value</th>
                     </tr>
-                    ${cat.items.map(item => {
-                      const e = getMonthlyStockEntry(rep.monthKey, item.key);
-                      return `
-                        <tr class="print-avoid-break" style="border-bottom:1px solid #f1f5f9;">
-                          <td style="padding:6px 10px;color:#0f172a;font-weight:500;">${esc(item.name)}</td>
-                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.inQty))}</td>
-                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.outQty))}</td>
-                          <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:#0f172a;">${esc(fmtReportRs(e.paise))}</td>
-                        </tr>
-                      `;
-                    }).join('')}
-                  `).join('')}
-                  <tr style="background:#f8fafc;border-top:1.5px solid #cbd5e1;font-weight:800;color:#0f172a;">
-                    <td style="padding:7px 10px;">Total</td>
-                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalIn))}</td>
-                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalOut))}</td>
-                    <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(tot.totalPaise))}</td>
-                  </tr>
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    ${autoStk.rows.map(r => `
+                      <tr style="border-bottom:1px solid #f1f5f9;">
+                        <td style="padding:5px 8px;font-weight:600;">${esc(r.name)}</td>
+                        <td style="padding:5px 8px;text-align:right;">${r.opening} ${esc(r.unit)}</td>
+                        <td style="padding:5px 8px;text-align:right;color:#dc2626;">${r.used}</td>
+                        <td style="padding:5px 8px;text-align:right;color:${r.remaining < 5 ? '#dc2626' : '#15803d'};font-weight:700;">${r.remaining}</td>
+                        <td style="padding:5px 8px;text-align:right;font-weight:700;">${esc(fmtReportRs(r.totalValue))}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              ` : ''}
             </div>
-          </div>
+
+            <div style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:14px;padding:14px;">
+              <h2 style="margin:0 0 10px;font-size:13px;font-weight:800;color:#0f172a;">Monthly Stock - Aluminium Workshop</h2>
+              <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+                <table style="width:100%;border-collapse:collapse;font-size:11px;">
+                  <thead>
+                    <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#475569;">
+                      <th style="text-align:left;padding:7px 10px;font-weight:700;">Saman</th>
+                      <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">IN</th>
+                      <th style="text-align:right;padding:7px 10px;font-weight:700;width:72px;">OUT</th>
+                      <th style="text-align:right;padding:7px 10px;font-weight:700;width:105px;">Paise (Rs.)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${MONTHLY_STOCK_CATALOG.map(cat => `
+                      <tr style="background:#f1f5f9;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;">
+                        <td colspan="4" style="padding:5px 10px;font-size:10px;font-weight:800;color:#334155;letter-spacing:0.03em;">${esc(cat.title)}</td>
+                      </tr>
+                      ${cat.items.map(item => {
+                        const e = getMonthlyStockEntry(rep.monthKey, item.key);
+                        return `
+                          <tr class="print-avoid-break" style="border-bottom:1px solid #f1f5f9;">
+                            <td style="padding:6px 10px;color:#0f172a;font-weight:500;">${esc(item.name)}</td>
+                            <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.inQty))}</td>
+                            <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;color:#0f172a;">${esc(formatStockQtyDisplay(e.outQty))}</td>
+                            <td style="padding:6px 10px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:#0f172a;">${esc(fmtReportRs(e.paise))}</td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    `).join('')}
+                    <tr style="background:#f8fafc;border-top:1.5px solid #cbd5e1;font-weight:800;color:#0f172a;">
+                      <td style="padding:7px 10px;">Total</td>
+                      <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalIn))}</td>
+                      <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(formatStockQtyDisplay(tot.totalOut))}</td>
+                      <td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;">${esc(fmtReportRs(tot.totalPaise))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -9337,93 +9777,131 @@ ${oTag}/html>`;
       doc.text(fmtReportRs(rep.totalExpense), rightX - ledPad - 1, ly + 4.2, { align: 'right' });
       y += ledBoxH + 5;
 
-      // Section 3: Monthly Stock - Aluminium Workshop
-      const catRowH = 5.4;
-      const itemRowH = 5.4;
-      const hdrH = 6.5;
-      const totRowH = 6.2;
-      const totalTableRowsH = hdrH + MONTHLY_STOCK_CATALOG.reduce((s, c) => s + catRowH + c.items.length * itemRowH, 0) + totRowH;
-      const stockBoxH = 10 + totalTableRowsH + 3.5;
-
-      if (y + stockBoxH > 286) {
-        doc.addPage();
-        doc.setFillColor(255, 255, 255);
-        doc.rect(0, 0, pageW, 297, 'F');
-        y = 14;
-      }
-
-      doc.setFillColor(241, 245, 249);
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(ml, y, contentW, stockBoxH, 3, 3, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text('Monthly Stock - Aluminium Workshop', ml + ledPad, y + 6);
-
-      const tblX = ml + ledPad;
-      const tblW = contentW - ledPad * 2;
-      let ty = y + 9;
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(tblX, ty, tblW, totalTableRowsH, 2, 2, 'FD');
-
-      const colInR = tblX + tblW - 48;
-      const colOutR = tblX + tblW - 28;
-      const colPaiseR = tblX + tblW - 3;
-
-      // Table Header
-      doc.setFillColor(248, 250, 252);
-      doc.rect(tblX, ty, tblW, hdrH, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(71, 85, 105);
-      doc.text('Saman', tblX + 3, ty + 4.5);
-      doc.text('IN', colInR, ty + 4.5, { align: 'right' });
-      doc.text('OUT', colOutR, ty + 4.5, { align: 'right' });
-      doc.text('Paise (Rs.)', colPaiseR, ty + 4.5, { align: 'right' });
-      doc.setDrawColor(226, 232, 240);
-      doc.line(tblX, ty + hdrH, tblX + tblW, ty + hdrH);
-      ty += hdrH;
-
-      MONTHLY_STOCK_CATALOG.forEach(cat => {
-        doc.setFillColor(241, 245, 259);
-        doc.rect(tblX, ty, tblW, catRowH, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.4);
-        doc.setTextColor(51, 65, 85);
-        doc.text(cat.title, tblX + 3, ty + 3.9);
+      // Section 3: Stock Report Summary + Monthly Stock - Aluminium Workshop
+      if (ui.reportIncludeStock !== false) {
+        const autoStk = getMonthlyStockAutoSummary(rep.monthKey);
+        const autoSumH = 22;
+        if (y + autoSumH > 286) {
+          doc.addPage();
+          doc.setFillColor(255, 255, 255);
+          doc.rect(0, 0, pageW, 297, 'F');
+          y = 14;
+        }
+        doc.setFillColor(241, 245, 249);
         doc.setDrawColor(226, 232, 240);
-        doc.line(tblX, ty + catRowH, tblX + tblW, ty + catRowH);
-        ty += catRowH;
-
-        cat.items.forEach(item => {
-          const e = getMonthlyStockEntry(rep.monthKey, item.key);
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(8);
-          doc.setTextColor(15, 23, 42);
-          doc.text(item.name, tblX + 3, ty + 3.9);
-          doc.text(formatStockQtyDisplay(e.inQty), colInR, ty + 3.9, { align: 'right' });
-          doc.text(formatStockQtyDisplay(e.outQty), colOutR, ty + 3.9, { align: 'right' });
-          doc.setFont('helvetica', 'bold');
-          doc.text(fmtReportRs(e.paise), colPaiseR, ty + 3.9, { align: 'right' });
-          doc.setDrawColor(241, 245, 249);
-          doc.line(tblX, ty + itemRowH, tblX + tblW, ty + itemRowH);
-          ty += itemRowH;
+        doc.roundedRect(ml, y, contentW, autoSumH, 3, 3, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Stock Report Summary (Opening / Used / Remaining / Total Value)', ml + ledPad, y + 5.5);
+        const sw = (contentW - ledPad * 2 - 6) / 4;
+        const sCards = [
+          { lbl: 'OPENING', val: String(autoStk.totalOpening), r: 15, g: 23, b: 42 },
+          { lbl: 'USED', val: String(autoStk.totalUsed), r: 220, g: 38, b: 38 },
+          { lbl: 'REMAINING', val: String(autoStk.totalRemaining), r: 21, g: 128, b: 61 },
+          { lbl: 'STOCK VALUE', val: fmtReportRs(autoStk.totalValue), r: 30, g: 58, b: 138 }
+        ];
+        sCards.forEach((sc, idx) => {
+          const sx = ml + ledPad + idx * (sw + 2);
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(226, 232, 240);
+          doc.roundedRect(sx, y + 8, sw, 11, 2, 2, 'FD');
+          doc.setFontSize(6.5);
+          doc.setTextColor(100, 116, 139);
+          doc.text(sc.lbl, sx + 2.5, y + 12);
+          doc.setFontSize(9.2);
+          doc.setTextColor(sc.r, sc.g, sc.b);
+          doc.text(sc.val, sx + 2.5, y + 17);
         });
-      });
+        y += autoSumH + 4;
 
-      // Totals Row
-      doc.setFillColor(248, 250, 252);
-      doc.rect(tblX, ty, tblW, totRowH, 'F');
-      doc.setDrawColor(203, 213, 225);
-      doc.line(tblX, ty, tblX + tblW, ty);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.2);
-      doc.setTextColor(15, 23, 42);
-      doc.text('Total', tblX + 3, ty + 4.3);
-      doc.text(formatStockQtyDisplay(tot.totalIn), colInR, ty + 4.3, { align: 'right' });
-      doc.text(formatStockQtyDisplay(tot.totalOut), colOutR, ty + 4.3, { align: 'right' });
-      doc.text(fmtReportRs(tot.totalPaise), colPaiseR, ty + 4.3, { align: 'right' });
+        const catRowH = 5.4;
+        const itemRowH = 5.4;
+        const hdrH = 6.5;
+        const totRowH = 6.2;
+        const totalTableRowsH = hdrH + MONTHLY_STOCK_CATALOG.reduce((s, c) => s + catRowH + c.items.length * itemRowH, 0) + totRowH;
+        const stockBoxH = 10 + totalTableRowsH + 3.5;
+
+        if (y + stockBoxH > 286) {
+          doc.addPage();
+          doc.setFillColor(255, 255, 255);
+          doc.rect(0, 0, pageW, 297, 'F');
+          y = 14;
+        }
+
+        doc.setFillColor(241, 245, 249);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(ml, y, contentW, stockBoxH, 3, 3, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Monthly Stock - Aluminium Workshop', ml + ledPad, y + 6);
+
+        const tblX = ml + ledPad;
+        const tblW = contentW - ledPad * 2;
+        let ty = y + 9;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(tblX, ty, tblW, totalTableRowsH, 2, 2, 'FD');
+
+        const colInR = tblX + tblW - 48;
+        const colOutR = tblX + tblW - 28;
+        const colPaiseR = tblX + tblW - 3;
+
+        // Table Header
+        doc.setFillColor(248, 250, 252);
+        doc.rect(tblX, ty, tblW, hdrH, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Saman', tblX + 3, ty + 4.5);
+        doc.text('IN', colInR, ty + 4.5, { align: 'right' });
+        doc.text('OUT', colOutR, ty + 4.5, { align: 'right' });
+        doc.text('Paise (Rs.)', colPaiseR, ty + 4.5, { align: 'right' });
+        doc.setDrawColor(226, 232, 240);
+        doc.line(tblX, ty + hdrH, tblX + tblW, ty + hdrH);
+        ty += hdrH;
+
+        MONTHLY_STOCK_CATALOG.forEach(cat => {
+          doc.setFillColor(241, 245, 259);
+          doc.rect(tblX, ty, tblW, catRowH, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.4);
+          doc.setTextColor(51, 65, 85);
+          doc.text(cat.title, tblX + 3, ty + 3.9);
+          doc.setDrawColor(226, 232, 240);
+          doc.line(tblX, ty + catRowH, tblX + tblW, ty + catRowH);
+          ty += catRowH;
+
+          cat.items.forEach(item => {
+            const e = getMonthlyStockEntry(rep.monthKey, item.key);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.setTextColor(15, 23, 42);
+            doc.text(item.name, tblX + 3, ty + 3.9);
+            doc.text(formatStockQtyDisplay(e.inQty), colInR, ty + 3.9, { align: 'right' });
+            doc.text(formatStockQtyDisplay(e.outQty), colOutR, ty + 3.9, { align: 'right' });
+            doc.setFont('helvetica', 'bold');
+            doc.text(fmtReportRs(e.paise), colPaiseR, ty + 3.9, { align: 'right' });
+            doc.setDrawColor(241, 245, 249);
+            doc.line(tblX, ty + itemRowH, tblX + tblW, ty + itemRowH);
+            ty += itemRowH;
+          });
+        });
+
+        // Totals Row
+        doc.setFillColor(248, 250, 252);
+        doc.rect(tblX, ty, tblW, totRowH, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.line(tblX, ty, tblX + tblW, ty);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2);
+        doc.setTextColor(15, 23, 42);
+        doc.text('Total', tblX + 3, ty + 4.3);
+        doc.text(formatStockQtyDisplay(tot.totalIn), colInR, ty + 4.3, { align: 'right' });
+        doc.text(formatStockQtyDisplay(tot.totalOut), colOutR, ty + 4.3, { align: 'right' });
+        doc.text(fmtReportRs(tot.totalPaise), colPaiseR, ty + 4.3, { align: 'right' });
+      }
 
       return doc.output('blob');
     }
@@ -9479,14 +9957,17 @@ ${oTag}/html>`;
       const availYears = getReportAvailableYears(mk);
       const rep = getMonthlyFinancialReportData(mk);
       const stockTotals = getMonthlyStockTotals(mk);
+      const includeStock = ui.reportIncludeStock !== false;
+      const autoStk = getMonthlyStockAutoSummary(mk);
 
       return `
         <div class="max-w-4xl mx-auto bg-white text-slate-900 rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-5">
           <!-- HEADER -->
           <div class="space-y-3 border-b border-slate-200 pb-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900">Monthly Financial Report</h1>
+              <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900">Monthly Financial Report${includeStock ? ' + Stock' : ''}</h1>
               <div class="flex items-center gap-2 shrink-0">
+                <button type="button" data-action="prompt-report-stock-toggle" class="px-3 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer">${includeStock ? 'Stock: ON' : 'Stock: OFF'}</button>
                 <button type="button" data-action="share-monthly-report-wa" class="px-3 sm:px-3.5 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">💬 WhatsApp PDF</button>
                 <button type="button" data-action="print-monthly-report" class="px-3.5 sm:px-4 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold tracking-wide uppercase whitespace-nowrap shrink-0 cursor-pointer transition-colors">PRINT REPORT</button>
               </div>
@@ -9540,6 +10021,56 @@ ${oTag}/html>`;
             </div>
           </section>
 
+          ${includeStock ? `
+          <!-- SECTION 2B: AUTO STOCK REPORT (Opening, Used, Remaining, Total Value) -->
+          <section class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 sm:p-5 space-y-3">
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Stock Report Summary</h2>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div class="rounded-xl bg-white border border-slate-200 p-3">
+                <div class="text-[10px] font-bold text-slate-500">OPENING STOCK</div>
+                <div class="text-base font-extrabold text-slate-900 tabular-nums mt-1">${autoStk.totalOpening}</div>
+              </div>
+              <div class="rounded-xl bg-white border border-slate-200 p-3">
+                <div class="text-[10px] font-bold text-red-600">USED STOCK</div>
+                <div class="text-base font-extrabold text-red-600 tabular-nums mt-1">${autoStk.totalUsed}</div>
+              </div>
+              <div class="rounded-xl bg-white border border-slate-200 p-3">
+                <div class="text-[10px] font-bold text-emerald-700">REMAINING STOCK</div>
+                <div class="text-base font-extrabold text-emerald-700 tabular-nums mt-1">${autoStk.totalRemaining}</div>
+              </div>
+              <div class="rounded-xl bg-white border border-slate-200 p-3">
+                <div class="text-[10px] font-bold text-blue-900">TOTAL STOCK VALUE</div>
+                <div class="text-base font-extrabold text-blue-900 tabular-nums mt-1">${esc(fmtReportRs(autoStk.totalValue))}</div>
+              </div>
+            </div>
+            ${autoStk.rows.length > 0 ? `
+              <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+                <table class="w-full min-w-[340px] border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100 border-b border-slate-200 text-slate-600">
+                      <th class="text-left px-3 py-2 font-bold">Item</th>
+                      <th class="text-right px-2 py-2 font-bold">Opening</th>
+                      <th class="text-right px-2 py-2 font-bold">Used</th>
+                      <th class="text-right px-2 py-2 font-bold">Remaining</th>
+                      <th class="text-right px-3 py-2 font-bold">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${autoStk.rows.map(r => `
+                      <tr class="border-b border-slate-100 last:border-0">
+                        <td class="px-3 py-2 font-semibold text-slate-800">${esc(r.name)}</td>
+                        <td class="px-2 py-2 text-right tabular-nums">${r.opening} ${esc(r.unit)}</td>
+                        <td class="px-2 py-2 text-right tabular-nums text-red-600 font-semibold">${r.used}</td>
+                        <td class="px-2 py-2 text-right tabular-nums font-bold ${r.remaining < 5 ? 'text-red-600' : 'text-emerald-700'}">${r.remaining}</td>
+                        <td class="px-3 py-2 text-right tabular-nums font-bold text-slate-900">${esc(fmtReportRs(r.totalValue))}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : '<p class="text-xs text-slate-500">No inventory items added in Stock module yet.</p>'}
+          </section>
+
           <!-- SECTION 3: MONTHLY STOCK - ALUMINIUM WORKSHOP -->
           <section class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 sm:p-5 space-y-3">
             <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Monthly Stock - Aluminium Workshop</h2>
@@ -9591,6 +10122,7 @@ ${oTag}/html>`;
               </table>
             </div>
           </section>
+          ` : ''}
         </div>
       `;
     }
@@ -10326,6 +10858,7 @@ ${oTag}/html>`;
               <button type="button" data-action="export-excel" class="h-11 rounded-xl glass-card text-xs font-bold cursor-pointer">${L('Export to Excel', 'تصدير إلى Excel')}</button>
               <button type="button" data-action="print-summary" class="h-11 rounded-xl glass-card text-xs font-bold cursor-pointer">${L('Export to PDF', 'تصدير إلى PDF')}</button>
             </div>
+            <button type="button" data-nav="backup-history" class="w-full h-11 rounded-xl btn-primary-grad text-xs font-extrabold cursor-pointer">🕒 ${L('Backup History & Restore', 'سجل النسخ الاحتياطي والاستعادة')}</button>
             <button type="button" data-share-wa="" class="w-full h-11 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">${L('WhatsApp Share Report PDF', 'مشاركة التقرير PDF على واتساب')}</button>
           </div>
 
@@ -10794,6 +11327,67 @@ ${oTag}/html>`;
               10. ${L('Logout / Sign Out', 'تسجيل الخروج')}
             </button>
           </div>
+
+          <!-- 11) DELETE ALL MY DATA (ONE TAP WITH 2-STEP CONFIRM) -->
+          <div class="glass-card rounded-3xl p-4 border border-rose-600/55 bg-rose-950/25 space-y-2">
+            <h2 class="text-sm font-extrabold text-rose-300">⚠️ ${L('Danger Zone', 'منطقة الخطر')}</h2>
+            <p class="text-[11px] text-rose-200/80">${L('Deletes all Customers, Udhaar, Expenses, Stock, and Bills permanently after saving one final Auto Backup.', 'يحذف جميع العملاء والديون والمصاريف والمخزون والفواتير نهائياً بعد حفظ نسخة احتياطية أخيرة.')}</p>
+            <button type="button" data-modal="delete-all-step1" class="w-full h-11 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer">
+              🗑️ ${L('Delete All My Data', 'حذف جميع بياناتي')}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBackupHistory() {
+      const items = Array.isArray(ui.backupHistory) ? ui.backupHistory : [];
+      const kindBadge = (k) => {
+        if (k === 'daily') return L('Daily 12 AM', 'يومي 12 ص');
+        if (k === 'auto_close') return L('Auto Close', 'عند الإغلاق');
+        if (k === 'pre_delete') return L('Pre-Delete', 'قبل الحذف');
+        if (k === 'local') return L('Local Device', 'محلي');
+        return L('Manual', 'يدوي');
+      };
+      return `
+        <div class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" data-nav="settings" class="h-10 px-3 rounded-xl glass-card flex items-center gap-1.5 text-xs font-semibold cursor-pointer">${icon('back', 'w-4 h-4')} ${L('Settings', 'الإعدادات')}</button>
+            <div class="flex items-center gap-2">
+              <button type="button" data-action="cloud-backup-now" class="px-3 h-9 rounded-xl btn-primary-grad text-xs font-bold cursor-pointer">+ ${L('Backup Now', 'نسخ الآن')}</button>
+              <button type="button" data-action="refresh-backup-history" class="px-3 h-9 rounded-xl glass-card text-xs font-bold text-cyan-300 cursor-pointer">${L('Refresh', 'تحديث')}</button>
+            </div>
+          </div>
+          <div class="glass-card rounded-3xl p-4 space-y-1">
+            <h1 class="text-lg font-extrabold">🕒 ${L('Backup History', 'سجل النسخ الاحتياطي')}</h1>
+            <p class="text-xs text-sec">${L('Auto Backup runs daily at 12:00 AM and whenever you close the app. Tap Restore to roll back safely.', 'يعمل النسخ الاحتياطي تلقائياً الساعة 12 منتصف الليل وعند إغلاق التطبيق.')}</p>
+          </div>
+          ${ui.backupHistoryLoading ? `
+            <div class="glass-card rounded-3xl p-8 text-center text-sm text-sec">${L('Loading backups...', 'جاري تحميل النسخ الاحتياطية...')}</div>
+          ` : (items.length === 0 ? `
+            <div class="glass-card rounded-3xl p-8 text-center space-y-3">
+              <p class="text-sm text-sec">${L('No backups found yet. Tap Backup Now to create your first snapshot.', 'لا توجد نسخ احتياطية بعد.')}</p>
+            </div>
+          ` : `
+            <div class="space-y-2.5">
+              ${items.map((b, idx) => `
+                <div class="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-sm font-bold">${esc(b.dateKey || todayISO())}</span>
+                      <span class="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 text-[10px] font-bold">${esc(kindBadge(b.kind))}</span>
+                      ${b.source === 'cloud' ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold">Cloud</span>` : ''}
+                    </div>
+                    <div class="text-xs text-sec mt-0.5 tabular-nums">${esc(new Date(Number(b.createdAt || Date.now())).toLocaleString())} · ${Number(b.recordCount || 0)} ${L('records', 'سجل')}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" data-download-backup-idx="${idx}" class="px-3 h-9 rounded-xl glass-card text-xs font-bold text-cyan-300 cursor-pointer">⬇ ${L('Download', 'تنزيل')}</button>
+                    <button type="button" data-restore-backup-idx="${idx}" class="px-3 h-9 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer">↺ ${L('Restore', 'استعادة')}</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `)}
         </div>
       `;
     }
@@ -11881,6 +12475,587 @@ ${oTag}/html>`;
       requestAnimationFrame(() => focusSearchInput());
     }
 
+    // ========================
+    // AI ALUMINIUM DESIGNER (3D + FIXED FORMULAS + PUBLIC /view/:id SHARE)
+    // ========================
+    function getDesigner3D() {
+      return window.__DK_DESIGNER_3D__ || null;
+    }
+
+    function ensureDesignerState() {
+      const d3 = getDesigner3D();
+      if (!ui.designerState) {
+        const defRates = d3 ? d3.getDefaultRates('3" Sliding', '5mm Clear') : {
+          aluminiumPerFt: 220, glassPerSqFt: 160, lock: 450, handle: 250, hinges: 120,
+          roller: 180, rubberPerFt: 18, screwPerPc: 5, siliconPerTube: 450, jaliPerSqFt: 85, labour: 2500, profitPercent: 20
+        };
+        ui.designerState = {
+          workType: 'Sliding Window',
+          customerName: '',
+          lengthFt: 5,
+          lengthIn: 0,
+          widthFt: 0,
+          widthIn: 4,
+          heightFt: 4,
+          heightIn: 0,
+          shutters: 2,
+          shelves: 2,
+          drawers: 2,
+          hasJali: false,
+          hasSink: false,
+          profile: '3" Sliding',
+          glass: '5mm Clear',
+          colour: 'Silver',
+          rates: { ...defRates }
+        };
+      }
+      return ui.designerState;
+    }
+
+    let lastMounted3DContainer = null;
+    function syncDesigner3DScene() {
+      const d3 = getDesigner3D();
+      if (!d3) return;
+      const isPublic = Boolean(ui.publicDesignView && ui.publicDesignView.record);
+      const isDesigner = Boolean(state.session && !isAdminSession() && ui.view === 'designer');
+      const targetId = isPublic ? 'public-3d-canvas' : (isDesigner ? 'designer-3d-canvas' : '');
+      if (!targetId) {
+        if (lastMounted3DContainer) {
+          try { d3.disposeScene(lastMounted3DContainer); } catch (e) {}
+          lastMounted3DContainer = null;
+        }
+        return;
+      }
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      const input = isPublic ? ui.publicDesignView.record.input : ensureDesignerState();
+      if (lastMounted3DContainer && lastMounted3DContainer !== el) {
+        try { d3.disposeScene(lastMounted3DContainer); } catch (e) {}
+        lastMounted3DContainer = null;
+      }
+      try {
+        if (lastMounted3DContainer === el && el.querySelector('canvas')) {
+          d3.updateScene(el, input);
+        } else {
+          d3.mountScene(el, input);
+          lastMounted3DContainer = el;
+        }
+      } catch (err) {
+        el.innerHTML = `<div class="p-6 text-center text-xs text-amber-300">3D preview unavailable in this browser: ${esc(err?.message || err)}</div>`;
+      }
+    }
+
+    function saveCurrentDesignRecord() {
+      const d3 = getDesigner3D();
+      if (!d3) return null;
+      const inp = ensureDesignerState();
+      const calc = d3.calculateDesign(inp);
+      const id = ui.designerEditId || ('des_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      const rec = {
+        id,
+        customerName: (inp.customerName || 'Walk-in Customer').trim(),
+        workType: inp.workType,
+        sizeLabel: `${calc.lengthDisplay} × ${calc.widthDisplay} × ${calc.heightDisplay}`,
+        totalPrice: calc.totalPrice,
+        input: JSON.parse(JSON.stringify(inp)),
+        calculation: JSON.parse(JSON.stringify(calc)),
+        updatedAt: Date.now()
+      };
+      if (!Array.isArray(state.aluminumDesigns)) state.aluminumDesigns = [];
+      const idx = state.aluminumDesigns.findIndex(x => x.id === id);
+      if (idx >= 0) state.aluminumDesigns[idx] = rec;
+      else state.aluminumDesigns.unshift(rec);
+      ui.designerEditId = id;
+      saveState();
+      return rec;
+    }
+
+    async function shareDesigner3DLink(existingRec = null) {
+      const d3 = getDesigner3D();
+      const cloud = getCloud();
+      if (!d3) return '';
+      const rec = existingRec || saveCurrentDesignRecord();
+      if (!rec) return '';
+      ui.designerBusy = true;
+      render();
+      try {
+        const shareId = rec.id;
+        const shareUrl = `${window.location.origin}/view/${shareId}`;
+        if (cloud && typeof cloud.saveSharedDesign === 'function' && state.session?.uid && navigator.onLine) {
+          await cloud.saveSharedDesign({
+            id: shareId,
+            ownerUid: state.session.uid,
+            workshopName: state.settings?.shopName || 'Warsha Aluminium',
+            workshopPhone: state.settings?.shopMobile || state.settings?.ownerMobile || '',
+            customerName: rec.customerName,
+            workType: rec.workType,
+            sizeLabel: rec.sizeLabel,
+            totalPrice: rec.totalPrice,
+            input: rec.input,
+            calculation: rec.calculation,
+            createdAt: Date.now()
+          });
+        }
+        ui.designerSharedLink = shareUrl;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+          }
+        } catch (e) {}
+        toast(L('3D Link created & copied ✓ No login needed to view!', 'تم إنشاء ونسخ رابط 3D ✓ يعمل بدون تسجيل دخول!'), 'success');
+        return shareUrl;
+      } catch (err) {
+        toast(L('Could not publish 3D link: ', 'تعذر نشر الرابط: ') + (err?.message || err), 'error');
+        return '';
+      } finally {
+        ui.designerBusy = false;
+        render();
+      }
+    }
+
+    async function shareDesignerOnWhatsApp() {
+      const rec = saveCurrentDesignRecord();
+      if (!rec) return;
+      let link = ui.designerSharedLink && ui.designerSharedLink.includes(rec.id) ? ui.designerSharedLink : '';
+      if (!link) {
+        link = await shareDesigner3DLink(rec);
+      }
+      if (!link) link = `${window.location.origin}/view/${rec.id}`;
+      const msg = [
+        `*${state.settings?.shopName || 'Warsha Aluminium'} — 3D Aluminium Design*`,
+        `Customer: ${rec.customerName}`,
+        `Work: ${rec.workType}`,
+        `Size: ${rec.sizeLabel}`,
+        `Total Price: ${fmtRs(rec.totalPrice)}`,
+        `View Interactive 3D Design: ${link}`
+      ].join('\n');
+      window.location.href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    }
+
+    async function downloadDesignerPdf() {
+      const d3 = getDesigner3D();
+      const libs = window.__DK_INVOICE_LIBS__;
+      if (!d3 || !libs || !libs.jsPDF) {
+        toast(L('PDF engine not ready yet.', 'محرك PDF غير جاهز بعد.'), 'error');
+        return;
+      }
+      const inp = ensureDesignerState();
+      const calc = d3.calculateDesign(inp);
+      const canvasEl = document.getElementById('designer-3d-canvas');
+      const snapData = d3.captureSnapshot(canvasEl || undefined);
+      const { jsPDF } = libs;
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const ml = 12, pageW = 210, cw = 186;
+      let y = 12;
+
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, pageW, 24, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.text(`${state.settings?.shopName || 'Warsha Aluminium'} — AI Aluminium Designer`, ml, 11);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Customer: ${inp.customerName || 'Walk-in Customer'}   |   Work: ${inp.workType}   |   Profile: ${inp.profile}`, ml, 18);
+      y = 30;
+
+      // 3D Snapshot
+      if (snapData && snapData.startsWith('data:image')) {
+        try {
+          doc.addImage(snapData, 'PNG', ml, y, 108, 64);
+        } catch (e) {}
+      }
+      // Specs box next to 3D snapshot
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(ml + 112, y, 74, 64, 2.5, 2.5, 'FD');
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.text('Design Specifications', ml + 116, y + 7);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      const specLines = [
+        `Length: ${calc.lengthDisplay} (${calc.totalLengthIn.toFixed(1)}")`,
+        `Width/Depth: ${calc.widthDisplay} (${calc.totalWidthIn.toFixed(1)}")`,
+        `Height: ${calc.heightDisplay} (${calc.totalHeightIn.toFixed(1)}")`,
+        `Shutters: ${calc.shutters}`,
+        `Glass: ${inp.glass}`,
+        `Colour: ${inp.colour}`,
+        `Top/Bot Frame: ${calc.topFrameIn.toFixed(2)}"`,
+        `Vertical Side: ${calc.verticalSideIn.toFixed(2)}"`,
+        `Shutter: ${calc.shutterWidthIn.toFixed(2)}" x ${calc.shutterHeightIn.toFixed(2)}"`,
+        `Glass Cut: ${calc.glassWidthIn.toFixed(2)}" x ${calc.glassHeightIn.toFixed(2)}"`
+      ];
+      specLines.forEach((ln, idx) => doc.text(ln, ml + 116, y + 14 + idx * 4.8));
+      y += 70;
+
+      // Cutting List Table
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Cutting List (Exact Formula + 5% Wastage)', ml, y);
+      y += 4;
+      doc.setFillColor(241, 245, 249);
+      doc.rect(ml, y, cw, 6, 'F');
+      doc.setFontSize(7.5);
+      doc.text('Part', ml + 2, y + 4);
+      doc.text('Qty', ml + 48, y + 4);
+      doc.text('Length', ml + 62, y + 4);
+      doc.text('Width', ml + 84, y + 4);
+      doc.text('Total Ft', ml + 106, y + 4);
+      doc.text('Formula', ml + 125, y + 4);
+      y += 6;
+      doc.setFont('helvetica', 'normal');
+      calc.cuttingList.slice(0, 12).forEach(r => {
+        if (r.isWastage) { doc.setFillColor(254, 243, 199); doc.rect(ml, y, cw, 5.5, 'F'); doc.setFont('helvetica', 'bold'); }
+        doc.setFontSize(7);
+        doc.text(String(r.partName || '').slice(0, 26), ml + 2, y + 3.8);
+        doc.text(String(r.qty), ml + 48, y + 3.8);
+        doc.text(String(r.cuttingLengthLabel || ''), ml + 62, y + 3.8);
+        doc.text(String(r.cuttingWidthLabel || ''), ml + 84, y + 3.8);
+        doc.text(`${Number(r.linearFeetTotal || 0).toFixed(2)} ft`, ml + 106, y + 3.8);
+        doc.text(String(r.formulaNote || '').slice(0, 42), ml + 125, y + 3.8);
+        doc.setFont('helvetica', 'normal');
+        y += 5.5;
+      });
+      y += 5;
+
+      // Material & Cost Summary
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.text('Material List & Cost Estimate', ml, y);
+      y += 4;
+      doc.setFillColor(241, 245, 249);
+      doc.rect(ml, y, cw, 6, 'F');
+      doc.setFontSize(7.5);
+      doc.text('Material', ml + 2, y + 4);
+      doc.text('Qty', ml + 86, y + 4);
+      doc.text('Rate', ml + 120, y + 4);
+      doc.text('Amount', ml + cw - 2, y + 4, { align: 'right' });
+      y += 6;
+      doc.setFont('helvetica', 'normal');
+      calc.materials.slice(0, 12).forEach(mat => {
+        doc.setFontSize(7.4);
+        doc.text(String(mat.name || ''), ml + 2, y + 3.8);
+        doc.text(`${mat.qty} ${mat.unit}`, ml + 86, y + 3.8);
+        doc.text(String(Math.round(mat.rate)), ml + 120, y + 3.8);
+        doc.text(fmtRs(mat.amount), ml + cw - 2, y + 3.8, { align: 'right' });
+        y += 5.2;
+      });
+      y += 3;
+      doc.setFillColor(15, 23, 42);
+      doc.roundedRect(ml, y, cw, 22, 2.5, 2.5, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(`Material Cost: ${fmtRs(calc.materialCost)}   |   Labour: ${fmtRs(calc.labourCost)}   |   Profit (${calc.rates.profitPercent}%): ${fmtRs(calc.profitAmount)}`, ml + 4, y + 8);
+      doc.setFontSize(13);
+      doc.setTextColor(245, 208, 97);
+      doc.text(`TOTAL PRICE: ${fmtRs(calc.totalPrice)}`, ml + 4, y + 16.5);
+
+      const safeName = (inp.customerName || inp.workType || 'design').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      doc.save(`Aluminium_Design_${safeName}.pdf`);
+      toast(L('Design PDF downloaded ✓', 'تم تنزيل ملف PDF للتصميم ✓'), 'success');
+    }
+
+    function renderDesigner() {
+      const d3 = getDesigner3D();
+      if (!d3) {
+        return `<div class="glass-card rounded-3xl p-8 text-center text-sm text-sec">${L('Loading 3D Designer engine...', 'جاري تحميل محرك التصميم ثلاثي الأبعاد...')}</div>`;
+      }
+      const inp = ensureDesignerState();
+      const calc = d3.calculateDesign(inp);
+      const savedList = Array.isArray(state.aluminumDesigns) ? state.aluminumDesigns : [];
+      const workTypes = d3.WORK_TYPES || [];
+      const profileKeys = Object.keys(d3.PROFILE_SPECS || {});
+      const glassKeys = Object.keys(d3.GLASS_OPTIONS || {});
+      const colourKeys = Object.keys(d3.COLOUR_FINISHES || {});
+      const isKitchenOrWardrobe = inp.workType === 'Kitchen Cabinet' || inp.workType === 'Aluminium Wardrobe';
+      const isWindowOrVent = inp.workType === 'Sliding Window' || inp.workType === 'Casement Window' || inp.workType === 'Ventilation';
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-xl font-extrabold">📐 ${L('AI Aluminium Designer', 'مصمم الألمنيوم ثلاثي الأبعاد')}</h1>
+              <p class="text-xs text-sec">${L('Interactive 3D diagram + fixed cutting formulas + 5% wastage + price estimate.', 'تصميم ثلاثي الأبعاد تفاعلي مع حسابات القص الدقيقة وهامش هدر 5%.')}</p>
+            </div>
+            <button type="button" data-nav="home" class="h-9 px-3 rounded-xl glass-card text-xs font-semibold cursor-pointer">${L('Home', 'الرئيسية')}</button>
+          </div>
+
+          <!-- 1) LIVE 3D VIEWER -->
+          <section class="glass-card rounded-3xl p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 px-1">
+              <div class="text-xs font-bold text-cyan-300">${esc(inp.workType)} · ${esc(calc.lengthDisplay)} × ${esc(calc.heightDisplay)} · ${esc(inp.colour)}</div>
+              <button type="button" data-action="designer-reset-camera" class="px-2.5 h-8 rounded-lg glass-card text-[11px] font-bold cursor-pointer">↺ ${L('Reset View', 'إعادة ضبط')}</button>
+            </div>
+            <div id="designer-3d-canvas" class="w-full h-[320px] sm:h-[380px] rounded-2xl overflow-hidden bg-slate-900 border border-white/15 relative"></div>
+            <div class="text-[11px] text-sec text-center">${L('Drag to rotate · Pinch/Scroll to zoom · Labels show Length × Width in inches', 'اسحب للتدوير · كبّر للتفاصيل · المقاسات بالبوصة')}</div>
+          </section>
+
+          <!-- 2) INPUTS -->
+          <section class="glass-card rounded-3xl p-4 space-y-3">
+            <h2 class="text-sm font-extrabold">1. ${L('Design Measurements & Options', 'المقاسات والمواصفات')}</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-xs text-sec mb-1">${L('Customer Name', 'اسم العميل')}</label>
+                <input type="text" data-designer-field="customerName" value="${esc(inp.customerName || '')}" placeholder="e.g. Tariq Villa" class="w-full h-10 px-3 rounded-xl glass-input text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs text-sec mb-1">${L('Work Type', 'نوع العمل')}</label>
+                <select data-designer-field="workType" class="w-full h-10 px-3 rounded-xl glass-input text-xs font-semibold">
+                  ${workTypes.map(w => `<option value="${esc(w)}" ${inp.workType === w ? 'selected' : ''}>${esc(w)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
+                <div class="text-[10px] font-bold text-cyan-300">${L('Length', 'الطول')}</div>
+                <div class="grid grid-cols-2 gap-1">
+                  <input type="number" min="0" max="40" data-designer-field="lengthFt" value="${inp.lengthFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" title="Feet" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="lengthIn" value="${inp.lengthIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" title="Inches" />
+                </div>
+                <div class="text-[10px] text-mut">ft / in</div>
+              </div>
+              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
+                <div class="text-[10px] font-bold text-cyan-300">${L('Width/Depth', 'العرض/العمق')}</div>
+                <div class="grid grid-cols-2 gap-1">
+                  <input type="number" min="0" max="20" data-designer-field="widthFt" value="${inp.widthFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="widthIn" value="${inp.widthIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+                </div>
+                <div class="text-[10px] text-mut">ft / in</div>
+              </div>
+              <div class="rounded-xl bg-white/5 border border-white/10 p-2 space-y-1">
+                <div class="text-[10px] font-bold text-cyan-300">${L('Height', 'الارتفاع')}</div>
+                <div class="grid grid-cols-2 gap-1">
+                  <input type="number" min="1" max="25" data-designer-field="heightFt" value="${inp.heightFt}" placeholder="ft" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+                  <input type="number" min="0" max="11.9" step="0.5" data-designer-field="heightIn" value="${inp.heightIn}" placeholder="in" class="w-full h-8 px-2 rounded-lg glass-input text-xs tabular-nums" />
+                </div>
+                <div class="text-[10px] text-mut">ft / in</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Shutters', 'الدرف')}</label>
+                <input type="number" min="1" max="8" data-designer-field="shutters" value="${inp.shutters}" class="w-full h-10 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Profile', 'القطاع')}</label>
+                <select data-designer-field="profile" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
+                  ${profileKeys.map(p => `<option value="${esc(p)}" ${inp.profile === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Glass', 'الزجاج')}</label>
+                <select data-designer-field="glass" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
+                  ${glassKeys.map(g => `<option value="${esc(g)}" ${inp.glass === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Colour', 'اللون')}</label>
+                <select data-designer-field="colour" class="w-full h-10 px-2 rounded-xl glass-input text-xs">
+                  ${colourKeys.map(c => `<option value="${esc(c)}" ${inp.colour === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            ${isKitchenOrWardrobe || isWindowOrVent ? `
+              <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
+                ${isKitchenOrWardrobe ? `
+                  <label class="flex items-center gap-1.5"><span>${L('Shelves:', 'الرفوف:')}</span><input type="number" min="0" max="8" data-designer-field="shelves" value="${inp.shelves || 0}" class="w-16 h-8 px-2 rounded-lg glass-input text-xs" /></label>
+                  <label class="flex items-center gap-1.5"><span>${L('Drawers:', 'الأدراج:')}</span><input type="number" min="0" max="6" data-designer-field="drawers" value="${inp.drawers || 0}" class="w-16 h-8 px-2 rounded-lg glass-input text-xs" /></label>
+                ` : ''}
+                ${inp.workType === 'Kitchen Cabinet' ? `<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-designer-field="hasSink" ${inp.hasSink ? 'checked' : ''} class="w-4 h-4 accent-cyan-400" /><span>${L('Sink Module', 'حوض غسيل')}</span></label>` : ''}
+                ${isWindowOrVent ? `<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" data-designer-field="hasJali" ${inp.hasJali ? 'checked' : ''} class="w-4 h-4 accent-cyan-400" /><span>${L('Include Jali (Mesh)', 'إضافة شبك حشرات')}</span></label>` : ''}
+              </div>
+            ` : ''}
+          </section>
+
+          <!-- 3) FIXED CUTTING LIST (+5% WASTAGE) -->
+          <section class="glass-card rounded-3xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-extrabold">2. ${L('Cutting List (Fixed Formulas + 5% Wastage)', 'قائمة القص الدقيقة (+5% هدر)')}</h2>
+              <span class="text-xs font-bold text-amber-300 tabular-nums">${calc.totalAluminiumFtGross.toFixed(2)} ft</span>
+            </div>
+            <div class="overflow-x-auto rounded-2xl border border-white/10">
+              <table class="w-full min-w-[440px] border-collapse text-xs">
+                <thead>
+                  <tr class="bg-white/10 text-left text-[11px] font-bold">
+                    <th class="px-2.5 py-2">${L('Part', 'القطعة')}</th>
+                    <th class="px-2 py-2 text-center">${L('Qty', 'العدد')}</th>
+                    <th class="px-2 py-2 text-right">${L('Length', 'الطول')}</th>
+                    <th class="px-2 py-2 text-right">${L('Width', 'العرض')}</th>
+                    <th class="px-2 py-2 text-right">${L('Ft', 'قدم')}</th>
+                    <th class="px-2.5 py-2">${L('Formula', 'المعادلة')}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-white/10">
+                  ${calc.cuttingList.map(r => `
+                    <tr class="${r.isWastage ? 'bg-amber-500/20 font-extrabold text-amber-200' : ''}">
+                      <td class="px-2.5 py-2 font-semibold">${esc(r.partName)}</td>
+                      <td class="px-2 py-2 text-center tabular-nums">${r.qty}</td>
+                      <td class="px-2 py-2 text-right tabular-nums">${esc(r.cuttingLengthLabel)}</td>
+                      <td class="px-2 py-2 text-right tabular-nums">${esc(r.cuttingWidthLabel)}</td>
+                      <td class="px-2 py-2 text-right tabular-nums">${Number(r.linearFeetTotal || 0).toFixed(2)}</td>
+                      <td class="px-2.5 py-2 text-[10px] ${r.isWastage ? 'text-amber-200' : 'text-sec'}">${esc(r.formulaNote)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 4) MATERIAL LIST, EDITABLE RATES & PRICE SUMMARY -->
+          <section class="glass-card rounded-3xl p-4 space-y-3">
+            <h2 class="text-sm font-extrabold">3. ${L('Material List & Editable Rates', 'المواد والأسعار القابلة للتعديل')}</h2>
+            <div class="space-y-1.5">
+              ${calc.materials.map(mat => `
+                <div class="rounded-xl bg-white/5 border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0 flex-1">
+                    <div class="font-bold truncate">${esc(mat.name)}</div>
+                    <div class="text-[11px] text-sec tabular-nums">${mat.qty} ${esc(mat.unit)}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <input type="number" min="0" step="any" data-designer-rate="${esc(mat.rateKey)}" value="${mat.rate}" aria-label="${esc(mat.name)} rate" class="w-20 h-8 px-2 rounded-lg glass-input text-xs text-right tabular-nums" />
+                    <span class="w-20 text-right font-bold tabular-nums">${esc(fmtRs(mat.amount))}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/10 text-xs">
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Labour Charges', 'أجرة العمل')}</label>
+                <input type="number" min="0" data-designer-rate="labour" value="${calc.rates.labour}" class="w-full h-9 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-sec mb-1">${L('Profit %', 'نسبة الربح %')}</label>
+                <input type="number" min="0" max="200" data-designer-rate="profitPercent" value="${calc.rates.profitPercent}" class="w-full h-9 px-3 rounded-xl glass-input text-xs tabular-nums font-bold" />
+              </div>
+            </div>
+            <div class="rounded-2xl bg-slate-900/80 border border-amber-400/40 p-3.5 space-y-1 text-xs">
+              <div class="flex justify-between"><span class="text-sec">${L('Material Cost:', 'تكلفة المواد:')}</span><span class="font-bold tabular-nums">${esc(fmtRs(calc.materialCost))}</span></div>
+              <div class="flex justify-between"><span class="text-sec">${L('Labour:', 'الأجرة:')}</span><span class="font-bold tabular-nums">${esc(fmtRs(calc.labourCost))}</span></div>
+              <div class="flex justify-between"><span class="text-sec">${L(`Profit (${calc.rates.profitPercent}%):`, `الربح (${calc.rates.profitPercent}%):`)}</span><span class="font-bold text-emerald-400 tabular-nums">${esc(fmtRs(calc.profitAmount))}</span></div>
+              <div class="flex justify-between pt-2 border-t border-white/15 text-base font-extrabold text-amber-300 tabular-nums"><span>${L('TOTAL PRICE', 'السعر الإجمالي')}</span><span>${esc(fmtRs(calc.totalPrice))}</span></div>
+            </div>
+
+            <!-- SAVE & 3 SHARE BUTTONS -->
+            <button type="button" data-action="designer-save" class="w-full h-11 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-extrabold cursor-pointer">💾 ${L('Save Design for Customer', 'حفظ التصميم للعميل')}</button>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button type="button" data-action="designer-share-link" ${ui.designerBusy ? 'disabled' : ''} class="h-11 rounded-xl btn-primary-grad text-xs font-extrabold cursor-pointer">🔗 ${L('Share 3D Link', 'مشاركة رابط 3D')}</button>
+              <button type="button" data-action="designer-share-wa" ${ui.designerBusy ? 'disabled' : ''} class="h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer">💬 ${L('WhatsApp Share', 'مشاركة واتساب')}</button>
+              <button type="button" data-action="designer-download-pdf" class="h-11 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer">📄 ${L('Download PDF', 'تنزيل PDF')}</button>
+            </div>
+            ${ui.designerSharedLink ? `
+              <div class="rounded-xl bg-emerald-500/15 border border-emerald-400/40 p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                <a href="${esc(ui.designerSharedLink)}" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-semibold underline truncate">${esc(ui.designerSharedLink)}</a>
+                <span class="text-[10px] text-emerald-200 font-bold shrink-0">${L('No login required ✓', 'بدون تسجيل دخول ✓')}</span>
+              </div>
+            ` : ''}
+          </section>
+
+          <!-- 5) SAVED DESIGNS -->
+          ${savedList.length > 0 ? `
+            <section class="glass-card rounded-3xl p-4 space-y-2.5">
+              <h2 class="text-sm font-extrabold">4. ${L(`Saved Designs (${savedList.length})`, `التصاميم المحفوظة (${savedList.length})`)}</h2>
+              <div class="space-y-2">
+                ${savedList.map(d => `
+                  <div class="rounded-2xl bg-white/5 border border-white/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-bold truncate">${esc(d.customerName)} · ${esc(d.workType)}</div>
+                      <div class="text-sec tabular-nums">${esc(d.sizeLabel)} · ${esc(fmtRs(d.totalPrice))}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" data-designer-load="${esc(d.id)}" class="px-2.5 h-8 rounded-lg glass-card text-cyan-300 font-bold cursor-pointer">${L('Open', 'فتح')}</button>
+                      <button type="button" data-designer-share-saved="${esc(d.id)}" class="px-2.5 h-8 rounded-lg bg-emerald-600/25 border border-emerald-400/40 text-emerald-300 font-bold cursor-pointer">🔗</button>
+                      <button type="button" data-designer-delete="${esc(d.id)}" class="px-2 h-8 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer">✕</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    async function checkPublicDesignRoute() {
+      const m = String(window.location.pathname || '').match(/^\/view\/([a-zA-Z0-9_-]+)/);
+      if (!m) return false;
+      const designId = m[1];
+      ui.publicDesignView = { loading: true, error: '', id: designId, record: null };
+      render();
+      const loadFn = async () => {
+        const cloud = getCloud();
+        if (!cloud || typeof cloud.getSharedDesign !== 'function') {
+          setTimeout(loadFn, 350);
+          return;
+        }
+        try {
+          const rec = await cloud.getSharedDesign(designId);
+          if (!rec) {
+            ui.publicDesignView = { loading: false, error: 'Design link not found or expired.', id: designId, record: null };
+          } else {
+            ui.publicDesignView = { loading: false, error: '', id: designId, record: rec };
+          }
+        } catch (err) {
+          ui.publicDesignView = { loading: false, error: err?.message || 'Unable to load 3D design.', id: designId, record: null };
+        }
+        render();
+      };
+      loadFn();
+      return true;
+    }
+
+    function renderPublicDesignViewer() {
+      const pv = ui.publicDesignView || {};
+      if (pv.loading) {
+        return `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div class="glass-card rounded-3xl p-8 space-y-2"><div class="text-2xl">📐</div><div class="text-sm font-bold">Loading Interactive 3D Design...</div></div></div>`;
+      }
+      if (pv.error || !pv.record) {
+        return `<div class="min-h-screen flex items-center justify-center p-6 text-center"><div class="glass-card rounded-3xl p-8 max-w-md space-y-3"><div class="text-3xl">⚠️</div><div class="text-base font-extrabold">${esc(pv.error || 'Design not found')}</div><a href="/" class="inline-flex items-center justify-center h-10 px-5 rounded-xl btn-primary-grad text-xs font-bold">Open Digital Khata</a></div></div>`;
+      }
+      const r = pv.record;
+      const c = r.calculation || {};
+      const cuts = Array.isArray(c.cuttingList) ? c.cuttingList : [];
+      return `
+        <div class="min-h-screen p-4 max-w-3xl mx-auto space-y-4">
+          <div class="glass-card rounded-3xl p-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold text-amber-300 uppercase">${esc(r.workshopName || 'Warsha Aluminium')}</div>
+              <h1 class="text-lg font-extrabold">${esc(r.customerName || 'Customer')} — ${esc(r.workType || 'Aluminium Design')}</h1>
+              <div class="text-xs text-sec tabular-nums">Size: ${esc(r.sizeLabel || '')}</div>
+            </div>
+            <div class="text-end">
+              <div class="text-[11px] text-sec">Estimated Price</div>
+              <div class="text-xl font-extrabold text-amber-300 tabular-nums">${esc(fmtRs(r.totalPrice || 0))}</div>
+            </div>
+          </div>
+          <div class="glass-card rounded-3xl p-3 space-y-2">
+            <div id="public-3d-canvas" class="w-full h-[360px] sm:h-[440px] rounded-2xl overflow-hidden bg-slate-900 border border-white/15"></div>
+            <div class="flex items-center justify-between px-1 text-[11px] text-sec">
+              <span>Drag to rotate · Pinch/Scroll to zoom</span>
+              <button type="button" data-action="designer-reset-camera" class="px-2.5 h-7 rounded-lg glass-card text-xs font-bold cursor-pointer">↺ Reset</button>
+            </div>
+          </div>
+          ${cuts.length > 0 ? `
+            <div class="glass-card rounded-3xl p-4 space-y-2">
+              <h2 class="text-sm font-extrabold">Cutting List (+5% Wastage)</h2>
+              <div class="overflow-x-auto rounded-xl border border-white/10">
+                <table class="w-full min-w-[340px] text-xs border-collapse">
+                  <thead><tr class="bg-white/10 text-left"><th class="px-2.5 py-2">Part</th><th class="px-2 py-2 text-center">Qty</th><th class="px-2 py-2 text-right">Length</th><th class="px-2 py-2 text-right">Width</th></tr></thead>
+                  <tbody class="divide-y divide-white/10">
+                    ${cuts.map(row => `<tr class="${row.isWastage ? 'bg-amber-500/20 font-bold text-amber-200' : ''}"><td class="px-2.5 py-1.5">${esc(row.partName)}</td><td class="px-2 py-1.5 text-center">${row.qty}</td><td class="px-2 py-1.5 text-right tabular-nums">${esc(row.cuttingLengthLabel || '')}</td><td class="px-2 py-1.5 text-right tabular-nums">${esc(row.cuttingWidthLabel || '')}</td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+          ${r.workshopPhone ? `<div class="text-center"><a href="https://wa.me/${esc(String(r.workshopPhone).replace(/\D/g, ''))}" class="inline-flex items-center justify-center h-11 px-6 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">💬 Contact Workshop on WhatsApp</a></div>` : ''}
+        </div>
+      `;
+    }
+
     function renderShell() {
       if (isAdminSession()) {
         const adminBody = ui.view === 'admin-inspect' ? renderAdminUserInspect() : renderAdminDashboard();
@@ -11932,6 +13107,8 @@ ${oTag}/html>`;
       else if (v === 'profile') bodyHtml = renderProfile();
       else if (v === 'kyc') bodyHtml = renderKyc();
       else if (v === 'settings') bodyHtml = renderSettings();
+      else if (v === 'backup-history') bodyHtml = renderBackupHistory();
+      else if (v === 'designer') bodyHtml = renderDesigner();
       else if (v === 'login-history') bodyHtml = renderLoginHistory();
       else bodyHtml = renderHome();
 
@@ -12023,7 +13200,9 @@ ${oTag}/html>`;
       const sameViewFocusLoc = !viewChanged ? captureFocusLocator(root) : null;
       ui._lastFocusKey = curFocusKey;
 
-      if (ui.urlDeviceAction) {
+      if (ui.publicDesignView) {
+        root.innerHTML = renderPublicDesignViewer();
+      } else if (ui.urlDeviceAction) {
         root.innerHTML = renderDeviceActionLanding();
       } else if (ui.pendingApproval) {
         root.innerHTML = renderWaitingApprovalScreen();
@@ -12046,6 +13225,7 @@ ${oTag}/html>`;
       }
       requestAnimationFrame(() => {
         positionPillSlider();
+        syncDesigner3DScene();
         if (viewChanged && !document.getElementById('modal-backdrop') && isKeyboardModeEnabled()) {
           const scope = root.querySelector('main') || root;
           focusFirstInteractive(scope, !state.session);
@@ -12411,9 +13591,10 @@ ${oTag}/html>`;
           </form>`;
       } else if (type === 'add-expense') {
         const preCat = extra.category || 'Other';
+        ui.expenseDraftPhoto = '';
         title = L('Add Expense', 'إضافة مصروف');
         content = `
-          <form id="modal-tx-form" class="space-y-3.5">
+          <form id="modal-tx-form" class="space-y-3">
             <input type="hidden" name="type" value="expense" />
             <div><label class="block text-xs text-sec mb-1">${esc(L('Category *', 'الفئة *'))}</label>
               <select name="category" class="w-full h-11 px-3 rounded-xl glass-input text-sm">
@@ -12425,8 +13606,126 @@ ${oTag}/html>`;
               <div><label class="block text-xs text-sec mb-1">${esc(L('Amount *', 'المبلغ *'))}</label><input name="amount" type="number" min="1" required placeholder="0" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
               <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${todayISO()}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
             </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Shop Name', 'اسم المحل'))}</label><input name="shopName" type="text" placeholder="${esc(L('Other shop name', 'اسم المتجر'))}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Bill Number', 'رقم الفاتورة'))}</label><input name="billNumber" type="text" placeholder="e.g. B-102" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
+            </div>
+            <div>
+              <label class="block text-xs text-sec mb-1">${esc(L('Bill Photo (Optional)', 'صورة الفاتورة (اختياري)'))}</label>
+              <div class="flex items-center gap-2.5">
+                <label class="flex-1 h-10 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
+                  <span>📷 ${esc(L('Upload Bill Photo', 'رفع صورة الفاتورة'))}</span>
+                  <input id="expense-bill-photo-input" type="file" accept="image/*" class="hidden" />
+                </label>
+                <img id="expense-bill-photo-preview" src="" alt="" class="w-10 h-10 rounded-lg object-cover border border-white/20 hidden" />
+              </div>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Note', 'ملاحظة'))}</label><textarea name="note" rows="2" placeholder="${esc(L('Optional note...', 'ملاحظة اختيارية...'))}" class="w-full p-2.5 rounded-xl glass-input text-xs"></textarea></div>
             <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Save Expense', 'حفظ المصروف'))}</button>
           </form>`;
+      } else if (type === 'edit-expense') {
+        const tx = state.transactions.find(x => x.id === extra.txId);
+        if (!tx) { closeModal(); return; }
+        ui.expenseDraftPhoto = tx.billPhoto || '';
+        title = L('Edit Expense', 'تعديل المصروف');
+        content = `
+          <form id="modal-edit-expense-form" class="space-y-3">
+            <input type="hidden" name="txId" value="${esc(tx.id)}" />
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Category *', 'الفئة *'))}</label>
+              <select name="category" class="w-full h-11 px-3 rounded-xl glass-input text-sm">
+                ${EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}" ${c === tx.category ? 'selected' : ''}>${esc(trCat(c))}</option>`).join('')}
+              </select>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Description *', 'الوصف *'))}</label><input name="title" type="text" required value="${esc(tx.title || '')}" class="w-full h-11 px-3 rounded-xl glass-input text-sm" /></div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Amount *', 'المبلغ *'))}</label><input name="amount" type="number" min="1" required value="${Number(tx.amount || 0)}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Date', 'التاريخ'))}</label><input name="date" type="date" value="${esc(tx.date || todayISO())}" class="w-full h-11 px-3 rounded-xl glass-input text-sm tabular-nums" /></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Shop Name', 'اسم المحل'))}</label><input name="shopName" type="text" value="${esc(tx.shopName || '')}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
+              <div><label class="block text-xs text-sec mb-1">${esc(L('Bill Number', 'رقم الفاتورة'))}</label><input name="billNumber" type="text" value="${esc(tx.billNumber || '')}" class="w-full h-10 px-3 rounded-xl glass-input text-xs" /></div>
+            </div>
+            <div>
+              <label class="block text-xs text-sec mb-1">${esc(L('Bill Photo', 'صورة الفاتورة'))}</label>
+              <div class="flex items-center gap-2.5">
+                <label class="flex-1 h-10 rounded-xl glass-card border border-white/15 flex items-center justify-center text-xs font-bold cursor-pointer">
+                  <span>📷 ${esc(L('Change Bill Photo', 'تغيير صورة الفاتورة'))}</span>
+                  <input id="expense-bill-photo-input" type="file" accept="image/*" class="hidden" />
+                </label>
+                <img id="expense-bill-photo-preview" src="${esc(tx.billPhoto || '')}" alt="" class="w-10 h-10 rounded-lg object-cover border border-white/20 ${tx.billPhoto ? '' : 'hidden'}" />
+              </div>
+            </div>
+            <div><label class="block text-xs text-sec mb-1">${esc(L('Note', 'ملاحظة'))}</label><textarea name="note" rows="2" class="w-full p-2.5 rounded-xl glass-input text-xs">${esc(tx.note || '')}</textarea></div>
+            <button type="submit" class="w-full h-12 rounded-xl btn-primary-grad font-bold text-sm cursor-pointer">${esc(L('Update Expense', 'تحديث المصروف'))}</button>
+          </form>`;
+      } else if (type === 'bill-photo-preview') {
+        const tx = state.transactions.find(x => x.id === extra.txId);
+        if (!tx || !tx.billPhoto) { closeModal(); return; }
+        title = tx.shopName ? `${tx.shopName} ${tx.billNumber ? '#' + tx.billNumber : ''}` : L('Bill Photo', 'صورة الفاتورة');
+        content = `<div class="space-y-3"><img src="${esc(tx.billPhoto)}" alt="Bill Photo" class="w-full max-h-[65vh] object-contain rounded-2xl border border-white/15 bg-black/40" /><button type="button" data-close-modal class="w-full h-10 rounded-xl glass-card text-xs font-bold cursor-pointer">${esc(L('Close', 'إغلاق'))}</button></div>`;
+      } else if (type === 'monthly-report-prompt') {
+        title = L('Monthly Report', 'التقرير الشهري');
+        content = `
+          <div class="space-y-4 text-center">
+            <p class="text-sm font-bold leading-relaxed">Stock wali report bhi nikalni hai?</p>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" data-action="open-report-with-stock" class="h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer">Yes</button>
+              <button type="button" data-action="open-report-no-stock" class="h-12 rounded-xl glass-card border border-white/25 text-white text-sm font-extrabold cursor-pointer">No</button>
+            </div>
+          </div>`;
+      } else if (type === 'complete-work-stock') {
+        const ord = state.orders.find(x => x.id === extra.orderId);
+        if (!ord) { closeModal(); return; }
+        ui.pendingCompleteOrderId = ord.id;
+        title = L('Complete Work & Auto Remove Stock', 'إكمال العمل وخصم المخزون');
+        const stockRows = (state.stock || []).map(s => `
+          <label class="rounded-xl bg-white/5 border border-white/10 p-2.5 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0 flex-1">
+              <div class="font-bold truncate">${esc(s.item)}</div>
+              <div class="text-[11px] ${Number(s.qty || 0) < 5 ? 'text-rose-400 font-bold' : 'text-sec'}">${L('Available:', 'المتوفر:')} ${Number(s.qty || 0)} ${esc(trUnit(s.unit || 'Pcs'))}${Number(s.qty || 0) < 5 ? ' · Stock Low!' : ''}</div>
+            </div>
+            <input type="number" min="0" step="any" data-complete-stock-id="${esc(s.id)}" value="0" class="w-20 h-9 px-2 rounded-lg glass-input text-xs text-right tabular-nums" placeholder="Qty" />
+          </label>
+        `).join('');
+        content = `
+          <form id="modal-complete-work-stock-form" class="space-y-3">
+            <p class="text-xs text-sec">${esc(L('Enter items used for this work. Stock will auto decrease when you press Complete Work.', 'أدخل الكميات المستخدمة في هذا العمل ليتم خصمها تلقائياً من المخزون.'))}</p>
+            <div class="max-h-60 overflow-y-auto space-y-2 pr-1">
+              ${stockRows || `<p class="text-xs text-sec text-center py-3">${esc(L('No stock items added yet. You can still complete this work.', 'لا توجد أصناف مخزون بعد. يمكنك إكمال العمل مباشرة.'))}</p>`}
+            </div>
+            <button type="submit" class="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer">✓ ${esc(L('Complete Work', 'إكمال العمل'))}</button>
+          </form>`;
+      } else if (type === 'confirm-restore-backup') {
+        title = L('Restore Backup?', 'استعادة النسخة الاحتياطية؟');
+        content = `
+          <div class="space-y-4 text-center">
+            <p class="text-sm font-bold leading-relaxed">Kya aap purana backup wapis lana chahte hain? Aapka naya data is se replace ho jayega.</p>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" data-action="confirm-restore-backup-yes" class="h-12 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-extrabold cursor-pointer">Yes</button>
+              <button type="button" data-close-modal class="h-12 rounded-xl glass-card border border-white/25 text-white text-sm font-extrabold cursor-pointer">No</button>
+            </div>
+          </div>`;
+      } else if (type === 'delete-all-step1') {
+        title = L('Warning! Delete All Data', 'تحذير! حذف جميع البيانات');
+        content = `
+          <div class="space-y-4 text-center">
+            <p class="text-sm font-bold text-rose-200 leading-relaxed">Warning! Aapka sara data - Customers, Udhaar, Expenses, Stock, Bills sab hamesha ke liye delete ho jayega. Kya aap pakke hain?</p>
+            <div class="grid grid-cols-2 gap-3">
+              <button type="button" data-modal="delete-all-step2" class="h-12 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-extrabold cursor-pointer">Yes</button>
+              <button type="button" data-close-modal class="h-12 rounded-xl glass-card border border-white/25 text-white text-sm font-extrabold cursor-pointer">No</button>
+            </div>
+          </div>`;
+      } else if (type === 'delete-all-step2') {
+        title = L('Type DELETE to Confirm', 'اكتب DELETE للتأكيد');
+        content = `
+          <div class="space-y-3.5">
+            <p class="text-xs text-rose-200 leading-relaxed">${esc(L('One last Auto Backup will be saved automatically before deleting Cloud + Local data and sending you to Login.', 'سيتم حفظ نسخة احتياطية أخيرة تلقائياً قبل حذف البيانات السحابية والمحلية.'))}</p>
+            <input id="delete-all-confirm-input" type="text" placeholder="Type DELETE" autocomplete="off" class="w-full h-11 px-3 rounded-xl glass-input text-sm font-extrabold text-center tracking-widest uppercase" />
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" data-close-modal class="h-11 rounded-xl glass-card text-xs font-bold cursor-pointer">Cancel</button>
+              <button type="button" id="confirm-delete-all-btn" data-action="execute-delete-all-data" disabled class="h-11 rounded-xl bg-rose-600 disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer">DELETE ALL DATA</button>
+            </div>
+          </div>`;
       } else if (type === 'add-stock') {
         title = L('Add Stock Purchase', 'إضافة مشتريات مخزون');
         content = `
@@ -13461,6 +14760,113 @@ ${oTag}/html>`;
         return;
       }
 
+      const editExpBtn = t.closest('[data-edit-expense]');
+      if (editExpBtn) {
+        const txId = editExpBtn.getAttribute('data-edit-expense');
+        const tx = state.transactions.find(x => x.id === txId);
+        if (tx && isDateInClosedMonth(tx.date)) { toast(L('Expenses in a closed month cannot be edited 🔒', 'لا يمكن تعديل مصاريف شهر مغلق 🔒'), 'error'); return; }
+        openModal('edit-expense', { txId });
+        return;
+      }
+
+      const viewBillPhotoBtn = t.closest('[data-view-bill-photo]');
+      if (viewBillPhotoBtn) {
+        openModal('bill-photo-preview', { txId: viewBillPhotoBtn.getAttribute('data-view-bill-photo') });
+        return;
+      }
+
+      const completeWorkBtn = t.closest('[data-complete-work]');
+      if (completeWorkBtn) {
+        const oid = completeWorkBtn.getAttribute('data-complete-work');
+        openModal('complete-work-stock', { orderId: oid });
+        return;
+      }
+
+      const markCustCompBtn = t.closest('[data-mark-customer-complete]');
+      if (markCustCompBtn) {
+        const cid = markCustCompBtn.getAttribute('data-mark-customer-complete');
+        const c = state.customers.find(x => x.id === cid);
+        if (c) {
+          c.completed = true;
+          c.completedAt = new Date().toISOString();
+          c.manualReopened = false;
+          saveState();
+          render();
+          toast(L('Customer marked as Completed ✓', 'تم تعيين العميل كمكتمل ✓'), 'success');
+        }
+        return;
+      }
+
+      const reopenCustBtn = t.closest('[data-reopen-customer]');
+      if (reopenCustBtn) {
+        const cid = reopenCustBtn.getAttribute('data-reopen-customer');
+        const c = state.customers.find(x => x.id === cid);
+        if (c) {
+          c.completed = false;
+          c.manualReopened = true;
+          saveState();
+          render();
+          toast(L('Customer re-opened ✓', 'تم إعادة فتح العميل ✓'), 'info');
+        }
+        return;
+      }
+
+      const dlBackupBtn = t.closest('[data-download-backup-idx]');
+      if (dlBackupBtn) {
+        const idx = Number(dlBackupBtn.getAttribute('data-download-backup-idx'));
+        const entry = Array.isArray(ui.backupHistory) ? ui.backupHistory[idx] : null;
+        if (entry) downloadBackupSnapshotJson(entry);
+        return;
+      }
+
+      const restoreBackupBtn = t.closest('[data-restore-backup-idx]');
+      if (restoreBackupBtn) {
+        const idx = Number(restoreBackupBtn.getAttribute('data-restore-backup-idx'));
+        const entry = Array.isArray(ui.backupHistory) ? ui.backupHistory[idx] : null;
+        if (entry) {
+          ui.pendingRestoreBackup = entry;
+          openModal('confirm-restore-backup');
+        }
+        return;
+      }
+
+      const desLoadBtn = t.closest('[data-designer-load]');
+      if (desLoadBtn) {
+        const did = desLoadBtn.getAttribute('data-designer-load');
+        const rec = (state.aluminumDesigns || []).find(x => x.id === did);
+        if (rec && rec.input) {
+          ui.designerState = JSON.parse(JSON.stringify(rec.input));
+          ui.designerEditId = rec.id;
+          ui.designerSharedLink = '';
+          render();
+          toast(L('Design loaded ✓', 'تم تحميل التصميم ✓'), 'success');
+        }
+        return;
+      }
+
+      const desShareSavedBtn = t.closest('[data-designer-share-saved]');
+      if (desShareSavedBtn) {
+        const did = desShareSavedBtn.getAttribute('data-designer-share-saved');
+        const rec = (state.aluminumDesigns || []).find(x => x.id === did);
+        if (rec) await shareDesigner3DLink(rec);
+        return;
+      }
+
+      const desDelBtn = t.closest('[data-designer-delete]');
+      if (desDelBtn) {
+        const did = desDelBtn.getAttribute('data-designer-delete');
+        state.aluminumDesigns = (state.aluminumDesigns || []).filter(x => x.id !== did);
+        if (ui.designerEditId === did) { ui.designerEditId = ''; ui.designerSharedLink = ''; }
+        const cloud = getCloud();
+        if (cloud && typeof cloud.deleteSharedDesign === 'function' && navigator.onLine) {
+          cloud.deleteSharedDesign(did).catch(() => {});
+        }
+        saveState();
+        render();
+        toast(L('Design deleted', 'تم حذف التصميم'), 'info');
+        return;
+      }
+
       const navBtn = t.closest('[data-nav]');
       if (navBtn && (!t.closest('[data-stop-prop]') || t.closest('[data-stop-prop]') === navBtn)) {
         const target = navBtn.getAttribute('data-nav');
@@ -13471,12 +14877,17 @@ ${oTag}/html>`;
           return;
         }
         const resolved = target === 'work' ? 'customers' : target;
+        if (resolved === 'report' && ui.view !== 'report') {
+          openModal('monthly-report-prompt');
+          return;
+        }
         if (ui.view !== resolved) pushNavHistory();
         ui.view = resolved;
         ui.searchQuery = '';
         render();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         if (ui.view === 'login-history') loadLoginHistory();
+        else if (ui.view === 'backup-history') loadBackupHistory();
         else if (ui.view === 'settings') {
           loadActiveDeviceSummary();
           refreshDriveBackupsList(true);
@@ -14503,6 +15914,56 @@ ${oTag}/html>`;
       }
       else if (act === 'cloud-backup-now') { await manualCloudBackupNow(); }
       else if (act === 'cloud-restore-now') { await restoreFromCloudBackup(); }
+      else if (act === 'open-report-with-stock') {
+        ui.reportIncludeStock = true;
+        closeModal();
+        if (ui.view !== 'report') pushNavHistory();
+        ui.view = 'report';
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      else if (act === 'open-report-no-stock') {
+        ui.reportIncludeStock = false;
+        closeModal();
+        if (ui.view !== 'report') pushNavHistory();
+        ui.view = 'report';
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      else if (act === 'prompt-report-stock-toggle') { openModal('monthly-report-prompt'); }
+      else if (act === 'set-cust-auto-complete-on') {
+        if (!state.settings) state.settings = {};
+        state.settings.customerAutoComplete = true;
+        saveState();
+        render();
+        toast(L('Customer Auto Complete: ON ✓', 'الإكمال التلقائي للعميل: مفعل ✓'), 'success');
+      }
+      else if (act === 'set-cust-auto-complete-off') {
+        if (!state.settings) state.settings = {};
+        state.settings.customerAutoComplete = false;
+        saveState();
+        render();
+        toast(L('Customer Auto Complete: Manual mode', 'وضع الإكمال اليدوي مفعل'), 'info');
+      }
+      else if (act === 'refresh-backup-history') { await loadBackupHistory(); }
+      else if (act === 'confirm-restore-backup-yes') {
+        if (ui.pendingRestoreBackup) await executeRestoreBackupEntry(ui.pendingRestoreBackup);
+      }
+      else if (act === 'execute-delete-all-data') { await executeDeleteAllMyData(); }
+      else if (act === 'designer-reset-camera') {
+        const d3 = getDesigner3D();
+        if (d3 && typeof d3.resetCamera === 'function') {
+          const el = document.getElementById('public-3d-canvas') || document.getElementById('designer-3d-canvas');
+          d3.resetCamera(el || undefined);
+        }
+      }
+      else if (act === 'designer-save') {
+        const rec = saveCurrentDesignRecord();
+        if (rec) { render(); toast(L('Design saved ✓', 'تم حفظ التصميم ✓'), 'success'); }
+      }
+      else if (act === 'designer-share-link') { await shareDesigner3DLink(); }
+      else if (act === 'designer-share-wa') { await shareDesignerOnWhatsApp(); }
+      else if (act === 'designer-download-pdf') { await downloadDesignerPdf(); }
       else if (act === 'drive-connect') { await connectGoogleDriveAccount(); }
       else if (act === 'drive-disconnect') { await disconnectGoogleDriveAccount(); }
       else if (act === 'drive-backup') { await startGoogleDriveBackup(); }
@@ -15533,6 +16994,7 @@ ${oTag}/html>`;
             title: `${custName} - ${itemName}`, amount: advance, date, time, customerId, orderId, orderPayId: payId, createdAt: new Date().toISOString()
           });
         }
+        maybeAutoCompleteCustomer(customerId, true);
         saveState(); closeModal(); render(); toast(L('Customer & Work saved ✓', 'تم حفظ العميل والعمل ✓'), 'success'); return;
       }
 
@@ -15643,6 +17105,7 @@ ${oTag}/html>`;
             title: `${custName} - ${itemName}`, amount: advance, date, time, customerId, orderId, orderPayId: payId, createdAt: new Date().toISOString()
           });
         }
+        maybeAutoCompleteCustomer(customerId, true);
         saveState(); closeModal(); render(); toast(L('Work order saved ✓', 'تم حفظ طلب العمل ✓'), 'success'); return;
       }
 
@@ -15705,6 +17168,7 @@ ${oTag}/html>`;
           if (orderId) recalcOrderTotals(orderId);
           toast(L('Payment recorded ✓', 'تم تسجيل الدفعة ✓'), 'success');
         }
+        maybeAutoCompleteCustomer(customerId, true);
         saveState(); closeModal(); render(); return;
       }
 
@@ -15726,6 +17190,7 @@ ${oTag}/html>`;
           id: txId, type: 'income', category: 'Customer Payment',
           title: `${custName} (Wasooli)`, amount, date, time, customerId, orderPayId: payId, createdAt: new Date().toISOString()
         });
+        maybeAutoCompleteCustomer(customerId, true);
         saveState(); closeModal(); render(); toast(L('Payment received recorded ✓', 'تم تسجيل التحصيل ✓'), 'success'); return;
       }
 
@@ -15833,9 +17298,83 @@ ${oTag}/html>`;
           amount: Number(fd.get('amount') || 0),
           date: txDate,
           time: nowTime(),
+          shopName: (fd.get('shopName') || '').toString().trim(),
+          billNumber: (fd.get('billNumber') || '').toString().trim(),
+          billPhoto: ui.expenseDraftPhoto || '',
+          note: (fd.get('note') || '').toString().trim(),
           createdAt: new Date().toISOString()
         });
+        ui.expenseDraftPhoto = '';
         saveState(); closeModal(); render(); toast(L('Saved ✓', 'تم الحفظ ✓'), 'success'); return;
+      }
+
+      if (f.id === 'modal-edit-expense-form') {
+        const fd = new FormData(f);
+        const txId = (fd.get('txId') || '').toString();
+        const tx = state.transactions.find(x => x.id === txId);
+        if (!tx) { closeModal(); return; }
+        const txDate = (fd.get('date') || tx.date || todayISO()).toString();
+        if (isDateInClosedMonth(txDate) || isDateInClosedMonth(tx.date)) {
+          toast(L('Expenses in a closed month cannot be edited 🔒', 'لا يمكن تعديل مصاريف شهر مغلق 🔒'), 'error');
+          return;
+        }
+        tx.category = (fd.get('category') || tx.category || 'Other Expense').toString();
+        tx.title = (fd.get('title') || '').toString().trim();
+        tx.amount = Number(fd.get('amount') || 0);
+        tx.date = txDate;
+        tx.shopName = (fd.get('shopName') || '').toString().trim();
+        tx.billNumber = (fd.get('billNumber') || '').toString().trim();
+        tx.billPhoto = ui.expenseDraftPhoto !== undefined ? ui.expenseDraftPhoto : (tx.billPhoto || '');
+        tx.note = (fd.get('note') || '').toString().trim();
+        tx.updatedAt = new Date().toISOString();
+        ui.expenseDraftPhoto = '';
+        saveState(); closeModal(); render(); toast(L('Expense updated ✓', 'تم تحديث المصروف ✓'), 'success'); return;
+      }
+
+      if (f.id === 'modal-complete-work-stock-form') {
+        const oid = ui.pendingCompleteOrderId;
+        const ord = state.orders.find(x => x.id === oid);
+        if (!ord) { closeModal(); return; }
+        const custName = state.customers.find(c => c.id === ord.customerId)?.name || 'Customer';
+        const lowWarnings = [];
+        f.querySelectorAll('[data-complete-stock-id]').forEach((inp) => {
+          const sid = inp.getAttribute('data-complete-stock-id');
+          const used = Math.max(0, Number(inp.value || 0));
+          if (!used) return;
+          const s = (state.stock || []).find(item => item.id === sid);
+          if (!s) return;
+          const prevQty = Number(s.qty || 0);
+          s.qty = Math.max(0, prevQty - used);
+          s.usedQty = Number(s.usedQty || 0) + used;
+          if (!Array.isArray(s.history)) s.history = [];
+          s.history.unshift({
+            id: uid('sh'),
+            type: 'used',
+            qtyDelta: -used,
+            remaining: s.qty,
+            rate: Number(s.cost || 0),
+            date: todayISO(),
+            time: nowTime(),
+            partyName: custName,
+            note: 'Used on Order ' + (ord.itemName || '')
+          });
+          if (prevQty <= 0 || s.qty <= 0 || s.qty < 5 || (typeof isLowStock === 'function' && isLowStock(s))) {
+            lowWarnings.push(`${s.item} (${s.qty})`);
+          }
+        });
+        ord.status = 'Completed';
+        ord.completedAt = new Date().toISOString();
+        ui.pendingCompleteOrderId = '';
+        maybeAutoCompleteCustomer(ord.customerId, true);
+        saveState();
+        closeModal();
+        render();
+        if (lowWarnings.length > 0) {
+          toast(`Stock Low: ${lowWarnings.join(', ')}`, 'error');
+        } else {
+          toast(L('Work Completed & Stock updated ✓', 'تم إكمال العمل وتحديث المخزون ✓'), 'success');
+        }
+        return;
       }
 
       if (f.id === 'modal-stock-form') {
@@ -16679,6 +18218,49 @@ ${oTag}/html>`;
         if (el) { el.focus(); el.setSelectionRange(pos, pos); }
         return;
       }
+      if (t.id === 'delete-all-confirm-input') {
+        const btn = document.getElementById('confirm-delete-all-btn');
+        if (btn) btn.disabled = String(t.value || '').trim() !== 'DELETE';
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-designer-field')) {
+        const field = t.getAttribute('data-designer-field');
+        const inp = ensureDesignerState();
+        if (field === 'customerName') {
+          inp.customerName = t.value;
+          return;
+        }
+        if (t.tagName === 'SELECT' || t.type === 'checkbox') return;
+        const numVal = t.value === '' ? 0 : Math.max(0, Number(t.value || 0));
+        inp[field] = Number.isFinite(numVal) ? numVal : 0;
+        const d3 = getDesigner3D();
+        let pos = null;
+        try { pos = t.selectionStart; } catch (err) {}
+        render();
+        const el = document.querySelector(`[data-designer-field="${field}"]`);
+        if (el) {
+          el.focus();
+          if (pos !== null) { try { el.setSelectionRange(pos, pos); } catch (err) {} }
+        }
+        if (d3) syncDesigner3DScene();
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-designer-rate')) {
+        const rKey = t.getAttribute('data-designer-rate');
+        const inp = ensureDesignerState();
+        if (!inp.rates) inp.rates = {};
+        const numVal = t.value === '' ? 0 : Math.max(0, Number(t.value || 0));
+        inp.rates[rKey] = Number.isFinite(numVal) ? numVal : 0;
+        let pos = null;
+        try { pos = t.selectionStart; } catch (err) {}
+        render();
+        const el = document.querySelector(`[data-designer-rate="${rKey}"]`);
+        if (el) {
+          el.focus();
+          if (pos !== null) { try { el.setSelectionRange(pos, pos); } catch (err) {} }
+        }
+        return;
+      }
       if (t.id === 'kyc-cnic') {
         t.value = String(t.value || '').replace(/[^\d-]/g, '').slice(0, 15);
         if (state.kyc) state.kyc.cnic = t.value;
@@ -16876,6 +18458,11 @@ ${oTag}/html>`;
         const oid = t.getAttribute('data-order-status');
         const o = state.orders.find(x => x.id === oid);
         if (o) {
+          if (t.value === 'Completed' && o.status !== 'Completed') {
+            openModal('complete-work-stock', { orderId: oid });
+            render();
+            return;
+          }
           o.status = t.value;
           saveState();
           render();
@@ -16976,6 +18563,36 @@ ${oTag}/html>`;
         } finally {
           t.value = '';
         }
+        return;
+      }
+      if (t.id === 'expense-bill-photo-input' && t.files && t.files[0]) {
+        try {
+          const dataUrl = await compressImageFile(t.files[0], 560, 0.6);
+          ui.expenseDraftPhoto = dataUrl;
+          const prev = document.getElementById('expense-bill-photo-preview');
+          if (prev) { prev.src = dataUrl; prev.classList.remove('hidden'); }
+          toast(L('Bill photo attached ✓', 'تم إرفاق صورة الفاتورة ✓'), 'success');
+        } catch (err) {
+          toast(L('Could not load bill photo.', 'تعذر تحميل صورة الفاتورة.'), 'error');
+        } finally {
+          t.value = '';
+        }
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-designer-field') && (t.tagName === 'SELECT' || t.type === 'checkbox')) {
+        const field = t.getAttribute('data-designer-field');
+        const inp = ensureDesignerState();
+        inp[field] = t.type === 'checkbox' ? Boolean(t.checked) : t.value;
+        if (field === 'profile' || field === 'glass') {
+          const d3 = getDesigner3D();
+          if (d3 && typeof d3.getDefaultRates === 'function') {
+            const def = d3.getDefaultRates(inp.profile, inp.glass);
+            if (!inp.rates) inp.rates = { ...def };
+            if (field === 'profile') inp.rates.aluminiumPerFt = def.aluminiumPerFt;
+            if (field === 'glass') inp.rates.glassPerSqFt = def.glassPerSqFt;
+          }
+        }
+        render();
         return;
       }
       if (t.id === 'app-bg-file' && t.files && t.files[0]) {
@@ -17117,6 +18734,7 @@ ${oTag}/html>`;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         hiddenSinceTs = Date.now();
+        runAppCloseAutoBackup('auto_close');
         return;
       }
       if (document.visibilityState === 'visible' && hiddenSinceTs && state.session && !isAdminSession()) {
@@ -17164,20 +18782,28 @@ ${oTag}/html>`;
       maybeRunDriveAutoBackup();
     }, 30000);
 
+    window.addEventListener('pagehide', () => runAppCloseAutoBackup('auto_close'));
+    window.addEventListener('beforeunload', () => runAppCloseAutoBackup('auto_close'));
+
     // Startup
-    captureInitialUrlDeviceAction();
-    migrateLegacyData();
-    checkAutoArchive();
-    checkKycAutoApprove();
-    scheduleMidnightAutoBackup();
-    maybeRunAutoDailyBackup();
-    maybeRunDriveAutoBackup();
-    applyAppBackground();
-    if (state.kyc && state.kyc.status === 'verifying') {
-      startKycCountdownTimer();
+    const isPublicViewRoute = /^\/view\/([a-zA-Z0-9_-]+)/.test(String(window.location.pathname || ''));
+    if (isPublicViewRoute) {
+      checkPublicDesignRoute();
+    } else {
+      captureInitialUrlDeviceAction();
+      migrateLegacyData();
+      checkAutoArchive();
+      checkKycAutoApprove();
+      scheduleMidnightAutoBackup();
+      maybeRunAutoDailyBackup();
+      maybeRunDriveAutoBackup();
+      applyAppBackground();
+      if (state.kyc && state.kyc.status === 'verifying') {
+        startKycCountdownTimer();
+      }
+      initCloudBridge();
+      render();
     }
-    initCloudBridge();
-    render();
   })();
   </script>
 </body>

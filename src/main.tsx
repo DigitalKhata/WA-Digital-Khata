@@ -1,5 +1,6 @@
 import './index.css';
 import { dkCloud } from './firebase';
+import { dkDesigner3D } from './designer3d';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { registerSW } from 'virtual:pwa-register';
@@ -19,6 +20,7 @@ interface DkPwaController {
 declare global {
   interface Window {
     __DK_CLOUD__?: typeof dkCloud;
+    __DK_DESIGNER_3D__?: typeof dkDesigner3D;
     __DK_INVOICE_LIBS__?: {
       jsPDF: typeof jsPDF;
       QRCode: typeof QRCode;
@@ -89,6 +91,7 @@ window.addEventListener('appinstalled', () => {
 });
 
 window.__DK_CLOUD__ = dkCloud;
+window.__DK_DESIGNER_3D__ = dkDesigner3D;
 window.__DK_INVOICE_LIBS__ = { jsPDF, QRCode };
 void dkCloud.testConnection();
 window.dispatchEvent(new CustomEvent('dk-cloud-ready'));

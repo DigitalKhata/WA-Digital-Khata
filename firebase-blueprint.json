@@ -58,13 +58,31 @@
       "properties": {
         "uid": { "type": "string", "description": "Owner Firebase Auth UID." },
         "id": { "type": "string", "description": "Backup document ID (e.g. daily_YYYY-MM-DD)." },
-        "kind": { "type": "string", "description": "Backup kind: daily or manual." },
+        "kind": { "type": "string", "enum": ["daily", "manual", "auto_close", "pre_delete"], "description": "Backup kind: daily, manual, auto_close, or pre_delete." },
         "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD." },
         "label": { "type": "string", "description": "Human-readable date and time label." },
         "payloadJson": { "type": "string", "description": "Serialized JSON snapshot of workshop data." },
         "createdAt": { "type": "number", "description": "Epoch ms when snapshot was recorded." }
       },
       "required": ["uid", "id", "kind", "dateKey", "payloadJson", "createdAt"]
+    },
+    "SharedDesign": {
+      "title": "SharedDesign",
+      "description": "Publicly viewable 3D Aluminium Designer link stored under sharedDesigns/{designId}. Readable by anyone with the link without login; writable only by authenticated owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "description": "Short unique design ID matching document ID." },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Creator Firebase Auth UID." },
+        "shopName": { "type": "string", "maxLength": 120, "description": "Workshop name displayed on public viewer." },
+        "shopPhone": { "type": "string", "maxLength": 40, "description": "Workshop phone number displayed on public viewer." },
+        "customerName": { "type": "string", "maxLength": 120, "description": "Customer name for the design." },
+        "workType": { "type": "string", "maxLength": 80, "description": "Aluminium work type (e.g. Sliding Window, Kitchen Cabinet)." },
+        "designJson": { "type": "string", "maxLength": 120000, "description": "Serialized design specs, dimensions, formula cutting list, materials, and pricing." },
+        "totalPrice": { "type": "number", "description": "Total calculated price." },
+        "createdAt": { "type": "number", "description": "Epoch ms when link was created." },
+        "updatedAt": { "type": "number", "description": "Epoch ms when link was last updated." }
+      },
+      "required": ["id", "ownerUid", "customerName", "workType", "designJson", "createdAt"]
     },
     "UserDevice": {
       "title": "UserDevice",
@@ -210,7 +228,12 @@
       {
         "path": "/users/{userId}/backups/{backupId}",
         "schema": { "$ref": "#/entities/UserBackupSnapshot" },
-        "description": "Auto daily 12AM and manual cloud backup snapshots scoped to userId == request.auth.uid or Admin read."
+        "description": "Auto daily 12AM, app-close, pre-delete, and manual cloud backup snapshots scoped to userId == request.auth.uid or Admin read."
+      },
+      {
+        "path": "/sharedDesigns/{designId}",
+        "schema": { "$ref": "#/entities/SharedDesign" },
+        "description": "Publicly readable single-doc 3D Aluminium Designer links; create/update/delete restricted to authenticated owner or Admin."
       },
       {
         "path": "/users/{userId}/devices/{deviceId}",
